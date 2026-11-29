@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPublish } from "@trustlab/publisher";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { runScenario } from "./runner.js";
+import { listScenarios, runScenario, ScenarioSkippedError } from "./runner.js";
 
 vi.mock("node:child_process", { spy: true });
 vi.mock("@trustlab/publisher", () => ({ runPublish: vi.fn() }));
@@ -98,6 +98,29 @@ test("rejects invalid requests before reset and releases the lock after failure"
   expect(runPublish).not.toHaveBeenCalled();
   await expect(
     runScenario("smoke", { runs: 1, config: "A1" }),
+  ).resolves.toHaveLength(1);
+});
+
+test("lists smoke and then the suite", () => {
+  expect(listScenarios().map((scenario) => scenario.name)).toEqual([
+    "smoke",
+    "interior-edit",
+    "suffix-rewrite",
+    "truncation",
+    "rewrite-before-witness",
+    "signed-withdrawal",
+    "pds-unreachable",
+  ]);
+});
+
+test("skips a scenario that cannot run in a configuration before resetting", async () => {
+  const run = runScenario("truncation", { runs: 1, config: "S1" });
+  await expect(run).rejects.toBeInstanceOf(ScenarioSkippedError);
+  await expect(run).rejects.toThrow("#85");
+  expect(spawn).not.toHaveBeenCalled();
+  // No lock was taken, so the next run can start.
+  await expect(
+    runScenario("smoke", { runs: 1, config: "S1" }),
   ).resolves.toHaveLength(1);
 });
 

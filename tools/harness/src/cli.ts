@@ -1,5 +1,10 @@
 import { parseArgs } from "node:util";
-import { isConfig, runScenario } from "./runner.js";
+import {
+  formatSuite,
+  runSuite,
+  selectConfigs,
+  selectScenarios,
+} from "./suite.js";
 
 try {
   const { values } = parseArgs({
@@ -10,15 +15,13 @@ try {
     },
   });
   if (!values.scenario) throw new Error("--scenario is required");
-  if (!isConfig(values.config))
-    throw new Error("--config must be A0, A1, S0 or S1");
-  const rows = await runScenario(values.scenario, {
-    runs: Number(values.runs),
-    config: values.config,
-  });
-  console.log(
-    `Recorded ${rows.length} run(s) for ${values.scenario} in results/.`,
-  );
+  // Both are checked before any stack is reset.
+  const names = selectScenarios(values.scenario);
+  const configs = selectConfigs(values.config);
+  const rows = await runSuite(names, configs, Number(values.runs));
+  console.log(formatSuite(rows));
+  console.log("Results are in results/.");
+  if (rows.some((row) => row.status === "mismatch")) process.exitCode = 1;
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
