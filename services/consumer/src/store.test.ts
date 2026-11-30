@@ -446,6 +446,28 @@ describe("flags", () => {
     });
   });
 
+  test("flags a re-create after a delete even when a rebuild came between", () => {
+    const [first] = commit(1).events;
+    const [second] = commit(2).events;
+    store.applyCommit({ ...commit(1), events: [first!, second!] });
+    store.applyCommit(change(2, 2, "delete", null));
+    // The snapshot no longer has seq 2; the rebuild clears audit_changes.
+    store.replaceRepo(DID, "rev-3", [{ ...first!, did: DID }]);
+    store.applyCommit({
+      ...commit(4),
+      events: [{ ...second!, cid: "cid-2b" }],
+    });
+
+    const flags = store.getFlags(DID);
+    expect(flags.map((f) => f.op)).toEqual(["delete", "create"]);
+    expect(flags[1]).toMatchObject({
+      seq: 2,
+      oldCid: null,
+      newCid: "cid-2b",
+      cursor: 4,
+    });
+  });
+
   test("does not flag a malformed create at a new seq", () => {
     store.applyCommit(change(2, 1, "create", "cid-bad", null));
 

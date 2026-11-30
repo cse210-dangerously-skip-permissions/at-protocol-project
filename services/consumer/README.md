@@ -40,12 +40,12 @@ An event record is never changed once published (ADR-004), so every change the f
 `applyCommit` writes one flag per change, in the commit's own transaction, before the change replaces the record's current version:
 
 - every **update** and **delete** of an event record, including an update whose new record breaks the contract;
-- a **create** at a seq that was published before, such as a re-create after a delete. A malformed create at a new seq changes nothing and is not flagged.
+- a **create** at a seq that was published before, such as a re-create after a delete, also when a snapshot rebuild came in between (an earlier flag for the seq shows it was published). A malformed create at a new seq changes nothing and is not flagged.
 
 An `EventFlag` holds `did`, `rkey`, `stream`, `seq`, `op` (`create`, `update`, or `delete`), `oldCid`, `newCid` (`null` for a delete), and the commit's `rev` and `cursor`. `oldCid` is the record's CID just before the change: its previous change if there was one (`null` after a delete), else the original event, else `null`. Repeated edits therefore form a chain: `A → B`, then `B → C`.
 
 Flags are never rewritten or deleted, `replaceRepo` included. A replayed commit is skipped before any flag is written, and a failed commit rolls its flags back with everything else. Head records are not flagged. The original event in `events` is never overwritten.
 
-Known limits: an update to an event this consumer never stored is flagged with `oldCid` `null`. A snapshot rebuild that already holds an edited CID sees no change, so nothing is flagged for it (#45).
+Known limits: an update to an event this consumer never stored is flagged with `oldCid` `null`. After a rebuild that dropped a deleted event, a re-create is stored in `events` as that seq's event; its flags still show the delete and the re-create. A snapshot rebuild that already holds an edited CID sees no change, so nothing is flagged for it (#45).
 
 AI agents: read [AGENTS.md](../../AGENTS.md) first.

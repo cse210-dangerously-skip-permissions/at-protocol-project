@@ -463,9 +463,11 @@ export class ConsumerStore {
    * version in `audit_changes`. Must run inside the commit's transaction.
    *
    * The old CID is the record's CID just before this change: its latest
-   * change if there is one, else the original event. Updates and deletes are
-   * always flagged; a create only if the seq was published before (a
-   * re-create), since a malformed create at a new seq changes nothing.
+   * change if there is one, else the original event. For a create the
+   * fallback is the latest flag instead, since the event row may be the one
+   * this commit just inserted (a re-create after a rebuild). Updates and
+   * deletes are always flagged; a create only if the seq was published before
+   * (a re-create), since a malformed create at a new seq changes nothing.
    *
    * @param commit - The commit being written.
    * @param change - One of its changes.
@@ -482,7 +484,9 @@ export class ConsumerStore {
       .get(...key) ??
       this.#db
         .prepare(
-          "SELECT cid FROM events WHERE did = ? AND stream = ? AND seq = ?",
+          change.op === "create"
+            ? "SELECT new_cid AS cid FROM flags WHERE did = ? AND stream = ? AND seq = ? ORDER BY cursor DESC, id DESC LIMIT 1"
+            : "SELECT cid FROM events WHERE did = ? AND stream = ? AND seq = ?",
         )
         .get(...key)) as { cid: string | null } | undefined;
     if (change.op === "create" && prior === undefined) return;
@@ -538,7 +542,15 @@ export class ConsumerStore {
           "SELECT 1 FROM audit_changes WHERE did=? AND stream=? AND seq=? AND cid IS NULL",
         )
         .get(event.did, event.stream, event.seq);
-      if (deleted) changes.push({ ...event, op: "create" });
+      // A rebuild clears audit_changes, but a flag for the seq still shows it
+      // was published before, so a create there is a re-create too.
+      const reflagged =
+        !deleted &&
+        stored === undefined &&
+        this.#db
+          .prepare("SELECT 1 FROM flags WHERE did=? AND stream=? AND seq=?")
+          .get(event.did, event.stream, event.seq) !== undefined;
+      if (deleted || reflagged) changes.push({ ...event, op: "create" });
       if (stored === undefined) {
         insertEvent.run(
           event.did,
