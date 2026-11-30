@@ -26,7 +26,12 @@ export async function rebuildFromSnapshot(
     did: env.PUBLISHER_DID,
   });
   const plan = planRebuild(snapshot);
-  const applied = store.replaceRepo(snapshot.did, snapshot.rev, plan.events);
+  const applied = store.replaceRepo(
+    snapshot.did,
+    snapshot.rev,
+    plan.events,
+    Object.values(snapshot.head),
+  );
   log(
     "consumer",
     `rebuilt did=${snapshot.did} rev=${snapshot.rev} events=${applied} gaps=${plan.gaps.length}`,
@@ -70,7 +75,7 @@ export async function startConsumer(
     ...opts,
     onCursorRejected: () => {
       store.resetCursor();
-      rebuildFromSnapshot(env, store).catch((error: unknown) => {
+      return rebuildFromSnapshot(env, store).catch((error: unknown) => {
         log("consumer", `rebuild failed: ${inspect(error)}`, console.error);
       });
     },

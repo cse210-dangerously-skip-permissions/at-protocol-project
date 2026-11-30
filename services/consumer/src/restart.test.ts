@@ -1,7 +1,9 @@
-import type { FirehoseOptions as LibOptions } from "@atproto/sync";
+import type { Event, FirehoseOptions as LibOptions } from "@atproto/sync";
 import {
   EVENT_NSID,
   eventRkey,
+  HEAD_NSID,
+  type HeadRecord,
   type LocalEnv,
   type StoredEvent,
 } from "@trustlab/contracts";
@@ -106,7 +108,16 @@ afterEach(() => {
 });
 
 test("with no checkpoint, rebuilds from a snapshot before following the feed", async () => {
-  lib.fetchSnapshot.mockResolvedValue(snapshot(5, "rev-5"));
+  const head: HeadRecord = {
+    $type: HEAD_NSID,
+    stream: "releases",
+    seq: 5,
+    eventCid: "cid-5",
+  };
+  lib.fetchSnapshot.mockResolvedValue({
+    ...snapshot(5, "rev-5"),
+    head: { releases: head },
+  });
 
   await startConsumer({ env, store, allow: (did) => did === DID });
 
@@ -114,6 +125,8 @@ test("with no checkpoint, rebuilds from a snapshot before following the feed", a
     1, 2, 3, 4, 5,
   ]);
   expect(store.getCheckpoint().revs[DID]).toBe("rev-5");
+  // The startup audit checks the head, so the rebuild must keep it.
+  expect(store.auditHead(DID, "releases")).toEqual(head);
   // No cursor yet, so the feed starts from now.
   expect(libOpts().runner!.getCursor()).toBeUndefined();
 });
@@ -144,6 +157,48 @@ test("when the PDS rejects the cursor as in the future, forgets it and rebuilds"
   await vi.waitFor(() =>
     expect(store.getEvents(DID, "releases")).toHaveLength(3),
   );
+});
+
+test("a commit that arrives during the FutureCursor rebuild waits for it", async () => {
+  store.applyCommit({ cursor: 900, did: DID, rev: "rev-a", events: [] });
+  await startConsumer({ env, store, allow: (did) => did === DID });
+  let finishSnapshot!: (snap: Snapshot) => void;
+  lib.fetchSnapshot.mockReturnValue(
+    new Promise((resolve) => (finishSnapshot = resolve)),
+  );
+
+  const futureCursor = Object.assign(new Error("Cursor in the future."), {
+    error: "FutureCursor",
+  });
+  libOpts().onError(
+    new Error("error on firehose subscription", { cause: futureCursor }),
+  );
+  // The reconnect delivers a newer commit before the snapshot is back.
+  const { runner, handleEvent } = libOpts();
+  const live = event(4);
+  const delivered = runner!.trackEvent(DID, 1, async () => {
+    await handleEvent({
+      event: "create",
+      did: DID,
+      rev: "rev-c",
+      collection: EVENT_NSID,
+      rkey: live.rkey,
+      cid: { toString: () => live.cid },
+      record: live.record,
+    } as unknown as Event);
+  });
+  // Give the commit every chance to run first; it must not.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  finishSnapshot(snapshot(3, "rev-b"));
+  await delivered;
+
+  expect(store.getEvents(DID, "releases").map((e) => e.seq)).toEqual([
+    1, 2, 3, 4,
+  ]);
+  expect(store.getCheckpoint()).toMatchObject({
+    cursor: 1,
+    revs: { [DID]: "rev-c" },
+  });
 });
 
 test("other firehose errors keep the cursor", async () => {
