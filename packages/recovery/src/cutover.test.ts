@@ -145,6 +145,99 @@ describe("drainBuffer", () => {
     expect(summary(result)).toEqual(["13:4", "14:", "15:4"]);
   });
 
+  test("keeps a create that follows a buffered delete, even with the original CID", () => {
+    const deleted: BufferedCommit = {
+      cursor: 13,
+      did: DID,
+      rev: "3m5k2aaaaaa26",
+      events: [],
+      changes: [{ stream: STREAM, seq: 1, cid: null }],
+    };
+    const recreated = commit(14, "3m5k2aaaaaa27", 1);
+
+    // The view still holds seq 1 with this CID, but the delete is applied
+    // first, so the create is needed to bring the event back.
+    const result = drainBuffer(
+      [deleted, recreated],
+      SNAPSHOT_REV,
+      view({ 1: "cid-1" }),
+    );
+
+    expect(result).toEqual([deleted, recreated]);
+    expect(result[1]).toBe(recreated);
+  });
+
+  test("ignores a delete in a commit the snapshot already covers", () => {
+    const deleted: BufferedCommit = {
+      cursor: 11,
+      did: DID,
+      rev: "3m5k2aaaaaa24",
+      events: [],
+      changes: [{ stream: STREAM, seq: 1, cid: null }],
+    };
+
+    // The delete happened before the snapshot, which then held seq 1 again,
+    // so a newer copy of it is a plain duplicate.
+    expect(
+      summary(
+        drainBuffer(
+          [deleted, commit(13, "3m5k2aaaaaa26", 1)],
+          SNAPSHOT_REV,
+          view({ 1: "cid-1" }),
+        ),
+      ),
+    ).toEqual(["13:"]);
+  });
+
+  test("keeps a create that follows a buffered update to another CID", () => {
+    const updated: BufferedCommit = {
+      cursor: 13,
+      did: DID,
+      rev: "3m5k2aaaaaa26",
+      events: [],
+      changes: [{ stream: STREAM, seq: 1, cid: "cid-1-edited" }],
+    };
+    const recreated = commit(14, "3m5k2aaaaaa27", 1);
+
+    expect(
+      drainBuffer([updated, recreated], SNAPSHOT_REV, view({ 1: "cid-1" })),
+    ).toEqual([updated, recreated]);
+  });
+
+  test("removes a create that repeats what a buffered update already wrote", () => {
+    const updated: BufferedCommit = {
+      cursor: 13,
+      did: DID,
+      rev: "3m5k2aaaaaa26",
+      events: [],
+      changes: [{ stream: STREAM, seq: 1, cid: "cid-1-edited" }],
+    };
+
+    expect(
+      summary(
+        drainBuffer(
+          [updated, commit(14, "3m5k2aaaaaa27", 1, "cid-1-edited")],
+          SNAPSHOT_REV,
+          view({ 1: "cid-1" }),
+        ),
+      ),
+    ).toEqual(["13:", "14:"]);
+  });
+
+  test("a delete in the same commit does not hide that commit's own events", () => {
+    const mixed: BufferedCommit = {
+      cursor: 13,
+      did: DID,
+      rev: "3m5k2aaaaaa26",
+      events: [{ stream: STREAM, seq: 4, cid: "cid-4" }],
+      changes: [{ stream: STREAM, seq: 1, cid: null }],
+    };
+
+    expect(drainBuffer([mixed], SNAPSHOT_REV, view({ 1: "cid-1" }))).toEqual([
+      mixed,
+    ]);
+  });
+
   test("keeps a commit delivered twice only once", () => {
     const once = commit(13, "3m5k2aaaaaa26", 4);
 

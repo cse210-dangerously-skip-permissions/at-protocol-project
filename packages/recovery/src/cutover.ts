@@ -12,6 +12,11 @@ export interface BufferedCommit {
   rev: string;
   /** The events the commit created. May be empty. */
   events: readonly { stream: string; seq: number; cid: string }[];
+  /**
+   * The commit's other event writes: an update carries the new CID, and a
+   * delete carries `null`.
+   */
+  changes?: readonly { stream: string; seq: number; cid: string | null }[];
 }
 
 /**
@@ -24,10 +29,14 @@ export interface BufferedCommit {
  * - A commit at or below `snapshotRev` is already in the snapshot and is
  *   dropped. Revs are TIDs, which sort as strings.
  * - A commit delivered twice (the same cursor) is kept once.
- * - From the commits that remain, an event the view already holds with the
- *   same CID is removed, as is one an earlier kept commit carries with the
- *   same CID. The commit itself stays, even with no events left, because
- *   applying it still moves the cursor and the rev forward.
+ * - From the commits that remain, an event is removed when it will already
+ *   be there with the same CID once the earlier kept commits are applied.
+ *   That is the CID the view holds, unless an earlier kept commit wrote that
+ *   position: then it is what that commit left there. So an event deleted
+ *   by one buffered commit and created again by a later one is kept, even
+ *   with its original CID, because the delete is applied first.
+ * - The commit itself stays, even with no events left, because applying it
+ *   still moves the cursor and the rev forward.
  * - An event whose CID differs from the one held is kept. Applying it is a
  *   conflict, and that is for the store to report, not for this to hide.
  *
@@ -49,19 +58,31 @@ export function drainBuffer<C extends BufferedCommit>(
     .sort((a, b) => a.cursor - b.cursor);
 
   const cursors = new Set<number>();
-  // CIDs of events in commits already kept, by DID, stream, and seq.
-  const kept = new Map<string, string>();
+  // What the commits kept so far leave at each DID, stream, and seq they
+  // wrote: a CID, or `null` after a delete. A position none of them wrote is
+  // absent, and the view decides.
+  const written = new Map<string, string | null>();
   const result: C[] = [];
   for (const commit of newer) {
     if (cursors.has(commit.cursor)) continue;
     cursors.add(commit.cursor);
 
+    const key = (at: { stream: string; seq: number }) =>
+      JSON.stringify([commit.did, at.stream, at.seq]);
     const events = commit.events.filter((event) => {
-      const key = JSON.stringify([commit.did, event.stream, event.seq]);
-      const held = kept.get(key) ?? have(commit.did, event.stream, event.seq);
-      kept.set(key, event.cid);
+      const before = written.get(key(event));
+      const held =
+        before === undefined
+          ? have(commit.did, event.stream, event.seq)
+          : before;
       return held !== event.cid;
     });
+    // Record this commit's own writes only now, so they count for the
+    // commits after it and not for its own events.
+    for (const event of commit.events) written.set(key(event), event.cid);
+    for (const change of commit.changes ?? []) {
+      written.set(key(change), change.cid);
+    }
     result.push(
       events.length === commit.events.length
         ? commit

@@ -46,7 +46,8 @@ The consumer writes the plan with `ConsumerStore.replaceRepo`, which replaces th
 
 - A commit at or below `snapshotRev` is already in the snapshot and is dropped. Revs are TIDs and compare as strings.
 - A commit delivered twice (the same cursor) is kept once.
-- From the rest, an event the view already holds with the same CID is removed, where `have(did, stream, seq)` gives the CID the view holds. So is one an earlier buffered commit carries with the same CID. The commit stays even with no events left, since applying it still moves the cursor and rev forward.
+- From the rest, an event is removed when it will already be there with the same CID once the earlier kept commits are applied. That is the CID the view holds (`have(did, stream, seq)`), unless an earlier kept commit wrote that position: then it is what that commit left, from its `events` and its `changes` (an update's CID, or `null` for a delete). So an event deleted by one buffered commit and created again by a later one is kept, even with its original CID.
+- A commit stays even with no events left, since applying it still moves the cursor and rev forward.
 - An event whose CID differs from the one held is kept: applying it is a conflict, which the store reports.
 
 The result is in cursor order. `BufferedCommit` lists the fields it reads, and the consumer's `VerifiedCommit` fits it, so this package still does not import the consumer. Every buffered commit must belong to the repo that was rebuilt. Wiring it into the consumer's startup follows #45.
