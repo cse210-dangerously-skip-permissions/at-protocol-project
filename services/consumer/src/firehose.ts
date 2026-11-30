@@ -189,6 +189,7 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
           changes.push({
             ...event,
             cid: write.event === "delete" ? null : cid,
+            op: write.event,
           });
       }
     }

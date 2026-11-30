@@ -9,6 +9,34 @@ import type {
 /** Default on-disk consumer database. */
 export const DEFAULT_DB = "consumer.db";
 
+/** How an event record changed: the firehose operation that changed it. */
+export type FlagOp = "create" | "update" | "delete";
+
+/**
+ * Evidence that a published event record changed (#67). Flags are
+ * append-only: the stored event and earlier flags are never rewritten.
+ */
+export interface EventFlag {
+  /** DID of the repo whose record changed. */
+  did: string;
+  /** Record key of the changed event. */
+  rkey: string;
+  /** Stream of the event. */
+  stream: string;
+  /** Seq of the event. */
+  seq: number;
+  /** The operation that changed the record. */
+  op: FlagOp;
+  /** CID the record had just before this change, or `null` if none. */
+  oldCid: string | null;
+  /** CID after the change, or `null` for a delete. */
+  newCid: string | null;
+  /** Repo revision of the commit that made the change. */
+  rev: string;
+  /** Firehose sequence number of that commit. */
+  cursor: number;
+}
+
 /** An event inside a commit. The DID comes from the commit. */
 export type CommitEvent = Omit<StoredEvent, "did">;
 
@@ -27,6 +55,8 @@ export interface VerifiedCommit {
     rkey: string;
     cid: string | null;
     record: unknown;
+    /** The firehose operation that made this write. */
+    op: FlagOp;
   }[];
   /** Verified head writes. Null denotes deletion and "invalid" a contract failure. */
   heads?: readonly { stream: string; record: HeadRecord | "invalid" | null }[];
@@ -85,6 +115,20 @@ const SCHEMA = `
     evidence TEXT, checked_at TEXT NOT NULL, verified_as_of TEXT, PRIMARY KEY (did, stream)
   ) STRICT;
 
+  CREATE TABLE IF NOT EXISTS flags (
+    id      INTEGER PRIMARY KEY,
+    did     TEXT    NOT NULL,
+    rkey    TEXT    NOT NULL,
+    stream  TEXT    NOT NULL,
+    seq     INTEGER NOT NULL CHECK (seq >= 1),
+    op      TEXT    NOT NULL CHECK (op IN ('create', 'update', 'delete')),
+    old_cid TEXT,
+    new_cid TEXT,
+    rev     TEXT    NOT NULL,
+    cursor  INTEGER NOT NULL CHECK (cursor >= 0),
+    UNIQUE (cursor, did, rkey)
+  ) STRICT;
+
   CREATE TABLE IF NOT EXISTS feed_cursor (
     id     INTEGER PRIMARY KEY CHECK (id = 1),
     cursor INTEGER NOT NULL
@@ -95,6 +139,18 @@ const SCHEMA = `
     rev TEXT NOT NULL
   ) STRICT;
 `;
+
+interface FlagRow {
+  did: string;
+  rkey: string;
+  stream: string;
+  seq: number;
+  op: FlagOp;
+  old_cid: string | null;
+  new_cid: string | null;
+  rev: string;
+  cursor: number;
+}
 
 interface EventRow {
   did: string;
@@ -377,6 +433,77 @@ export class ConsumerStore {
       .run(did, new Date().toISOString());
   }
 
+  /**
+   * Read one repo's flags.
+   *
+   * @param did - Publisher DID.
+   * @returns The flags, oldest commit first.
+   */
+  getFlags(did: string): EventFlag[] {
+    const rows = this.#db
+      .prepare(
+        "SELECT did, rkey, stream, seq, op, old_cid, new_cid, rev, cursor FROM flags WHERE did = ? ORDER BY cursor, id",
+      )
+      .all(did) as unknown as FlagRow[];
+    return rows.map((row) => ({
+      did: row.did,
+      rkey: row.rkey,
+      stream: row.stream,
+      seq: row.seq,
+      op: row.op,
+      oldCid: row.old_cid,
+      newCid: row.new_cid,
+      rev: row.rev,
+      cursor: row.cursor,
+    }));
+  }
+
+  /**
+   * Flag one change of a commit, before it replaces the record's current
+   * version in `audit_changes`. Must run inside the commit's transaction.
+   *
+   * The old CID is the record's CID just before this change: its latest
+   * change if there is one, else the original event. Updates and deletes are
+   * always flagged; a create only if the seq was published before (a
+   * re-create), since a malformed create at a new seq changes nothing.
+   *
+   * @param commit - The commit being written.
+   * @param change - One of its changes.
+   */
+  #flagChange(
+    commit: VerifiedCommit,
+    change: NonNullable<VerifiedCommit["changes"]>[number],
+  ): void {
+    const key = [commit.did, change.stream, change.seq] as const;
+    const prior = (this.#db
+      .prepare(
+        "SELECT cid FROM audit_changes WHERE did = ? AND stream = ? AND seq = ?",
+      )
+      .get(...key) ??
+      this.#db
+        .prepare(
+          "SELECT cid FROM events WHERE did = ? AND stream = ? AND seq = ?",
+        )
+        .get(...key)) as { cid: string | null } | undefined;
+    if (change.op === "create" && prior === undefined) return;
+    this.#db
+      .prepare(
+        `INSERT INTO flags (did, rkey, stream, seq, op, old_cid, new_cid, rev, cursor)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        commit.did,
+        change.rkey,
+        change.stream,
+        change.seq,
+        change.op,
+        prior?.cid ?? null,
+        change.cid,
+        commit.rev,
+        commit.cursor,
+      );
+  }
+
   /** Close the database. */
   close(): void {
     this.#db.close();
@@ -411,7 +538,7 @@ export class ConsumerStore {
           "SELECT 1 FROM audit_changes WHERE did=? AND stream=? AND seq=? AND cid IS NULL",
         )
         .get(event.did, event.stream, event.seq);
-      if (deleted) changes.push(event);
+      if (deleted) changes.push({ ...event, op: "create" });
       if (stored === undefined) {
         insertEvent.run(
           event.did,
@@ -427,6 +554,7 @@ export class ConsumerStore {
     }
 
     for (const change of changes) {
+      this.#flagChange(commit, change);
       this.#db
         .prepare("INSERT OR REPLACE INTO audit_changes VALUES (?,?,?,?,?,?)")
         .run(
