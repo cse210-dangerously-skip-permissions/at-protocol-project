@@ -197,6 +197,8 @@ export class ConsumerStore {
    * @param did - The repo to replace.
    * @param rev - The snapshot's repo revision.
    * @param events - The events to store, such as `planRebuild` returns.
+   * @param heads - The snapshot's head records; they replace the stored
+   *   heads so the audit checks them.
    * @returns How many events were written.
    * @throws RangeError for a seq that is not a positive integer.
    * @throws Error for an event from another DID or an older `rev`.
@@ -205,6 +207,7 @@ export class ConsumerStore {
     did: string,
     rev: string,
     events: readonly StoredEvent[],
+    heads: readonly HeadRecord[] = [],
   ): number {
     for (const event of events) {
       assertInteger("seq", event.seq, 1);
@@ -226,6 +229,12 @@ export class ConsumerStore {
 
       this.#db.prepare("DELETE FROM audit_changes WHERE did = ?").run(did);
       this.#db.prepare("DELETE FROM audit_heads WHERE did = ?").run(did);
+      const insertHead = this.#db.prepare(
+        "INSERT INTO audit_heads VALUES (?,?,?)",
+      );
+      for (const head of heads) {
+        insertHead.run(did, head.stream, JSON.stringify(head));
+      }
       this.#markVerified(did);
       this.#db.prepare("DELETE FROM events WHERE did = ?").run(did);
       const insertEvent = this.#db.prepare(
@@ -256,6 +265,15 @@ export class ConsumerStore {
       }
       throw error;
     }
+  }
+
+  /**
+   * Forget the feed cursor, so the next subscription starts at the live tail.
+   * Use it when the PDS rejects the cursor: otherwise every new commit would
+   * look like a replay and be skipped. Events and revs are kept.
+   */
+  resetCursor(): void {
+    this.#db.prepare("DELETE FROM feed_cursor WHERE id = 1").run();
   }
 
   /**

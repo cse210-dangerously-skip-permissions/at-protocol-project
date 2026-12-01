@@ -37,6 +37,13 @@ export interface FirehoseOptions {
   witness?: WitnessClient;
   /** Called after each commit is saved. */
   onCommit?: (commit: VerifiedCommit) => void;
+  /**
+   * Called when the PDS refuses the saved cursor because it is past the
+   * PDS's newest event, such as after `stack:reset`. The library keeps
+   * retrying with the store's cursor, so reset it here, before returning.
+   * Commits wait for the returned promise, which must not reject.
+   */
+  onCursorRejected?: () => Promise<void>;
 }
 
 /** A running subscription. */
@@ -129,6 +136,19 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
       // The library wraps the real reason (bad signature, unknown DID, ...)
       // in `cause`, so print the whole chain.
       log("consumer", `firehose: ${inspect(error)}`, console.error);
+      // The PDS's error frame arrives as an XRPCError whose `error` is the
+      // code from the subscribeRepos Lexicon.
+      const cause: unknown = error.cause;
+      if (
+        typeof cause === "object" &&
+        cause !== null &&
+        (cause as { error?: unknown }).error === "FutureCursor"
+      ) {
+        // Queue the rebuild so commits from the reconnect wait for it;
+        // otherwise a newer commit makes `replaceRepo` refuse the snapshot.
+        const rebuilt = opts.onCursorRejected?.();
+        if (rebuilt) queue = queue.then(() => rebuilt);
+      }
     },
   });
 
