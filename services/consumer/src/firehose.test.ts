@@ -6,7 +6,7 @@ import {
   headRkey,
   type LocalEnv,
 } from "@trustlab/contracts";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { startFirehose } from "./firehose.js";
 import { ConsumerStore, type VerifiedCommit } from "./store.js";
 
@@ -343,4 +343,95 @@ test("startup audits existing events without refreshing the last verified PDS ti
       verifiedAsOf: expect.any(String),
     },
   ]);
+});
+
+describe("flags", () => {
+  /** A verified update of event `seq` carrying the given CID. */
+  function eventUpdate(did: string, seq: number, rev: string, cid: string) {
+    return {
+      ...eventCreate(did, seq, rev),
+      event: "update",
+      cid: { toString: () => cid },
+    } as unknown as Event;
+  }
+
+  /** A verified delete of event `seq`. */
+  function eventDelete(did: string, seq: number, rev: string) {
+    return { ...eventCreate(did, seq, rev), event: "delete" } as Event;
+  }
+
+  test("flags an update of a stored event with both CIDs", async () => {
+    await deliver(ALLOWED, 1, [eventCreate(ALLOWED, 1, "a")]);
+    await deliver(ALLOWED, 2, [eventUpdate(ALLOWED, 1, "b", "edited")]);
+
+    expect(store.getFlags(ALLOWED)).toEqual([
+      {
+        did: ALLOWED,
+        rkey: eventRkey("releases", 1),
+        stream: "releases",
+        seq: 1,
+        op: "update",
+        oldCid: "cid-event-1",
+        newCid: "edited",
+        rev: "b",
+        cursor: 2,
+      },
+    ]);
+    expect(store.getEvents(ALLOWED, "releases")[0]?.cid).toBe("cid-event-1");
+  });
+
+  test("flags a delete with a null new CID", async () => {
+    await deliver(ALLOWED, 1, [eventCreate(ALLOWED, 1, "a")]);
+    await deliver(ALLOWED, 2, [eventDelete(ALLOWED, 1, "b")]);
+
+    expect(store.getFlags(ALLOWED)).toMatchObject([
+      { op: "delete", oldCid: "cid-event-1", newCid: null, cursor: 2 },
+    ]);
+  });
+
+  test("flags an update that breaks the event contract", async () => {
+    await deliver(ALLOWED, 1, [eventCreate(ALLOWED, 1, "a")]);
+    const bad = eventUpdate(ALLOWED, 1, "b", "bad") as { record: object };
+    bad.record = { ...bad.record, seq: 0 };
+    await deliver(ALLOWED, 2, [bad as unknown as Event]);
+
+    expect(store.getFlags(ALLOWED)).toMatchObject([
+      { op: "update", oldCid: "cid-event-1", newCid: "bad" },
+    ]);
+  });
+
+  test("does not flag creates or head updates", async () => {
+    await deliver(ALLOWED, 1, [
+      eventCreate(ALLOWED, 1, "a"),
+      headUpdate(ALLOWED, "a"),
+    ]);
+    await deliver(ALLOWED, 2, [
+      eventCreate(ALLOWED, 2, "b"),
+      headUpdate(ALLOWED, "b"),
+    ]);
+
+    expect(store.getFlags(ALLOWED)).toEqual([]);
+  });
+
+  test("does not flag writes from DIDs that are not allowlisted", async () => {
+    // Seed a stored event, so only the allowlist keeps these from flagging.
+    store.applyCommit({
+      cursor: 1,
+      did: OTHER,
+      rev: "a",
+      events: [
+        {
+          stream: "releases",
+          seq: 1,
+          rkey: eventRkey("releases", 1),
+          cid: "cid-other-1",
+          record: {},
+        },
+      ],
+    });
+    await deliver(OTHER, 2, [eventUpdate(OTHER, 1, "b", "edited")]);
+    await deliver(OTHER, 3, [eventDelete(OTHER, 1, "c")]);
+
+    expect(store.getFlags(OTHER)).toEqual([]);
+  });
 });

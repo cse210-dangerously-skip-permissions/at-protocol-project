@@ -17,6 +17,8 @@ export {
   DEFAULT_DB,
   EventConflictError,
   type CommitEvent,
+  type EventFlag,
+  type FlagOp,
   type VerifiedCommit,
 } from "./store.js";
 

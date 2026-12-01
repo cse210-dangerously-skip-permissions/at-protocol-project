@@ -2,10 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { StoredEvent } from "@trustlab/contracts";
+import { eventRkey, type StoredEvent } from "@trustlab/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
   ConsumerStore,
+  type FlagOp,
   EventConflictError,
   type VerifiedCommit,
 } from "./store.js";
@@ -344,5 +345,170 @@ describe("replaceRepo", () => {
       ).toThrow(RangeError);
     }
     expectInSyncAt(store, 1);
+  });
+});
+
+describe("flags", () => {
+  /**
+   * Build commit `n` with no new events and one change to `seq`.
+   * A null `cid` is a delete; `record` defaults to a valid stand-in.
+   */
+  function change(
+    n: number,
+    seq: number,
+    op: FlagOp,
+    cid: string | null,
+    record: unknown = cid === null ? null : { v: n },
+  ): VerifiedCommit {
+    return {
+      cursor: n,
+      did: DID,
+      rev: `rev-${n}`,
+      events: [],
+      changes: [
+        { stream: STREAM, seq, rkey: eventRkey(STREAM, seq), cid, record, op },
+      ],
+    };
+  }
+
+  test("flags an update with the stored and the new CID", () => {
+    store.applyCommit(commit(1));
+    store.applyCommit(change(2, 1, "update", "cid-edited"));
+
+    expect(store.getFlags(DID)).toEqual([
+      {
+        did: DID,
+        rkey: eventRkey(STREAM, 1),
+        stream: STREAM,
+        seq: 1,
+        op: "update",
+        oldCid: "cid-1",
+        newCid: "cid-edited",
+        rev: "rev-2",
+        cursor: 2,
+      },
+    ]);
+    expect(store.getEvents(DID, STREAM)[0]?.cid).toBe("cid-1");
+  });
+
+  test("flags a delete with a null new CID", () => {
+    store.applyCommit(commit(1));
+    store.applyCommit(change(2, 1, "delete", null));
+
+    expect(store.getFlags(DID)).toMatchObject([
+      { op: "delete", oldCid: "cid-1", newCid: null },
+    ]);
+  });
+
+  test("chains old CIDs across edits", () => {
+    store.applyCommit(commit(1));
+    store.applyCommit(change(2, 1, "update", "e1"));
+    store.applyCommit(change(3, 1, "update", "e2"));
+
+    expect(store.getFlags(DID).map((f) => [f.oldCid, f.newCid])).toEqual([
+      ["cid-1", "e1"],
+      ["e1", "e2"],
+    ]);
+  });
+
+  test("flags an update of an event never stored with no old CID", () => {
+    store.applyCommit(change(2, 1, "update", "e1"));
+
+    expect(store.getFlags(DID)).toMatchObject([
+      { op: "update", oldCid: null, newCid: "e1" },
+    ]);
+  });
+
+  test("flags a malformed update of a stored event", () => {
+    store.applyCommit(commit(1));
+    store.applyCommit(change(2, 1, "update", "cid-bad", null));
+
+    expect(store.getFlags(DID)).toMatchObject([
+      { op: "update", oldCid: "cid-1", newCid: "cid-bad" },
+    ]);
+  });
+
+  test("flags a re-create after a delete", () => {
+    store.applyCommit(commit(1));
+    store.applyCommit(change(2, 1, "delete", null));
+    store.applyCommit({
+      ...commit(3),
+      events: [{ ...commit(1).events[0]!, cid: "cid-re" }],
+    });
+
+    const flags = store.getFlags(DID);
+    expect(flags.map((f) => f.op)).toEqual(["delete", "create"]);
+    expect(flags[1]).toMatchObject({
+      seq: 1,
+      oldCid: null,
+      newCid: "cid-re",
+      cursor: 3,
+    });
+  });
+
+  test("flags a re-create after a delete even when a rebuild came between", () => {
+    const [first] = commit(1).events;
+    const [second] = commit(2).events;
+    store.applyCommit({ ...commit(1), events: [first!, second!] });
+    store.applyCommit(change(2, 2, "delete", null));
+    // The snapshot no longer has seq 2; the rebuild clears audit_changes.
+    store.replaceRepo(DID, "rev-3", [{ ...first!, did: DID }]);
+    store.applyCommit({
+      ...commit(4),
+      events: [{ ...second!, cid: "cid-2b" }],
+    });
+
+    const flags = store.getFlags(DID);
+    expect(flags.map((f) => f.op)).toEqual(["delete", "create"]);
+    expect(flags[1]).toMatchObject({
+      seq: 2,
+      oldCid: null,
+      newCid: "cid-2b",
+      cursor: 4,
+    });
+  });
+
+  test("does not flag a malformed create at a new seq", () => {
+    store.applyCommit(change(2, 1, "create", "cid-bad", null));
+
+    expect(store.getFlags(DID)).toEqual([]);
+  });
+
+  test("a replayed commit writes no flag", () => {
+    store.applyCommit(commit(1));
+    store.applyCommit(change(2, 1, "update", "e1"));
+    expect(store.applyCommit(change(2, 1, "update", "e1"))).toBe(false);
+
+    expect(store.getFlags(DID)).toHaveLength(1);
+  });
+
+  test("a failed commit writes no flag", () => {
+    store.applyCommit(commit(1));
+    execRaw(`
+      CREATE TRIGGER fail_cursor BEFORE UPDATE ON feed_cursor
+      BEGIN SELECT RAISE(ABORT, 'injected crash'); END;
+    `);
+
+    expect(() => store.applyCommit(change(2, 1, "update", "e1"))).toThrow(
+      /injected crash/,
+    );
+    expect(store.getFlags(DID)).toEqual([]);
+  });
+
+  test("replaceRepo keeps flags", () => {
+    store.applyCommit(commit(1));
+    store.applyCommit(change(2, 1, "update", "e1"));
+    store.replaceRepo(DID, "rev-9", []);
+
+    expect(store.getFlags(DID)).toHaveLength(1);
+  });
+
+  test("getFlags returns one DID's flags in cursor order", () => {
+    store.applyCommit(commit(1));
+    store.applyCommit(change(3, 1, "update", "e1"));
+    store.applyCommit({ ...change(4, 1, "update", "x"), did: "did:plc:other" });
+    store.applyCommit(change(5, 2, "delete", null));
+
+    expect(store.getFlags(DID).map((f) => f.cursor)).toEqual([3, 5]);
   });
 });
