@@ -95,6 +95,10 @@ export interface Verdict {
  * What a witness keeps for one observed stream-head update: enough to prove
  * later, offline, that the publisher signed a repo in which the head record
  * had this content.
+ *
+ * On S1 (#85) the publisher is the S0 signed HTTP server, named by its key: the
+ * `did` is a `did:key` and the proof is the signed head, not a CAR. See
+ * `isSignedHeadCheckpoint` for how each field is filled.
  */
 export interface WitnessCheckpoint {
   /** DID of the publisher. */
