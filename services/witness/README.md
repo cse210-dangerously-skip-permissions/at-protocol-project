@@ -15,6 +15,14 @@ Captures signed heads and proofs, and serves checkpoints.
 
 `store` is anything with `add(cp)`, such as `CheckpointStore`. Cursor and gap tracking are #78, receipts #77.
 
+## S1: the S0 server as a source
+
+`startHttpWitness({ url, publicKey, streams, store })` (`src/sources/http.ts`) witnesses the S0 signed HTTP server (#83) for S1 (#85). S0 has no feed, so it polls `GET /streams/:stream/head` for each configured stream, every second by default (`intervalMs`), and `poll()` runs one round now. Each signed head becomes a checkpoint (`signedHeadCheckpoint`) whose proof is the signed head, and it must pass `checkCheckpoint` against the configured key before it goes into the same store as AT's, so the API serves it the same way.
+
+An S1 checkpoint's `did` and `signingKey` are the server's `did:key`, `headCid` and `commitCid` are the CID of the signed bytes, `rev` is the head's seq, and `proofCar` is the base64 JSON of `{ head, sig }`. `isSignedHeadCheckpoint` in `@trustlab/contracts` lists the fields, and `checkCheckpoint` checks them. A consumer checks it against the key it was configured with: `verifyCheckpoint({ ...cp, signingKey: publicKey })`.
+
+A head that fails is logged and dropped. A stream with no head yet (404) is skipped. An unreachable server or an error status is logged when it starts and when it ends, and polling goes on. A head that changes and changes back between two polls is never seen: the interval is how long a rewrite can go unnoticed.
+
 ## Store
 
 `CheckpointStore` (`src/store.ts`) keeps checkpoints in SQLite (`node:sqlite`). It is append-only: `add(cp)` returns `"duplicate"` for a checkpoint with the same DID, stream, seq, and commit CID, and never changes a stored row. Two different commits at one seq are both kept, since that is the evidence of a rewrite.
