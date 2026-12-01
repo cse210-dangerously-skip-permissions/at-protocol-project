@@ -60,8 +60,11 @@ const FAULT_SCRIPT = fileURLToPath(
  * the same failure happens at the same seq in A0 and A1 (ADR-007).
  */
 export interface Lab {
-  /** In A1, start a witness and wait for it to connect. In A0, nothing. */
-  startWitness(): Promise<void>;
+  /**
+   * In A1, start a witness and wait for it to connect. In A0, nothing.
+   * With `after`, the audit uses only checkpoints from later repo revs.
+   */
+  startWitness(options?: StartWitnessOptions): Promise<void>;
   /** Publish the next `count` workload events. A running witness must see the new head. */
   publish(count: number): Promise<Published[]>;
   /** Change the event at `seq` in place (#65). The head is not touched. */
@@ -74,6 +77,18 @@ export interface Lab {
   withdraw(seq: number): Promise<Published>;
   /** Cut the consumer off from the PDS with the fault tool (#56). */
   cutPds(): Promise<void>;
+}
+
+/** Options for `Lab.startWitness`. */
+export interface StartWitnessOptions {
+  /**
+   * The last repo rev written before the witness started. The PDS sequencer
+   * polls for new commits, so a witness that connects just after a commit
+   * can still be sent it, or not. Checkpoints from this rev or earlier are
+   * left out of the audit, so every run counts only what the witness saw
+   * after it started. Revs are TIDs, so they sort as strings.
+   */
+  after?: string;
 }
 
 /** A suite scenario: the steps it takes and the verdicts ADR-007 predicts. */
@@ -162,7 +177,8 @@ async function openLab(env: LocalEnv, withWitness: boolean): Promise<OpenLab> {
   const session: PublisherSession = await login(env);
   const { stream, seed } = WORKLOAD;
   let witness: { store: CheckpointStore; running: RunningWitness } | undefined;
-  let proxy: ChildProcess | undefined;
+  let startRev: string | undefined;
+  let proxy: { child: ChildProcess; exited: Promise<void> } | undefined;
   let pdsUrl = env.PDS_URL;
 
   /**
@@ -197,8 +213,9 @@ async function openLab(env: LocalEnv, withWitness: boolean): Promise<OpenLab> {
   }
 
   return {
-    async startWitness() {
+    async startWitness(options = {}) {
       if (!withWitness || witness !== undefined) return;
+      startRev = options.after;
       const store = new CheckpointStore(":memory:");
       const running = startWitness({
         env,
@@ -231,10 +248,17 @@ async function openLab(env: LocalEnv, withWitness: boolean): Promise<OpenLab> {
 
     async cutPds() {
       if (proxy === undefined) {
-        proxy = spawn(process.execPath, [FAULT_SCRIPT, "proxy", "consumer"], {
-          stdio: ["ignore", "pipe", "inherit"],
+        const child = spawn(
+          process.execPath,
+          [FAULT_SCRIPT, "proxy", "consumer"],
+          { stdio: ["ignore", "pipe", "inherit"] },
+        );
+        // Listen from the start: the proxy can exit before anything waits on it.
+        const exited = new Promise<void>((resolve) => {
+          child.once("exit", () => resolve());
         });
-        pdsUrl = await proxyUrl(proxy);
+        proxy = { child, exited };
+        pdsUrl = await proxyUrl(child);
       }
       await blockPds();
     },
@@ -266,7 +290,9 @@ async function openLab(env: LocalEnv, withWitness: boolean): Promise<OpenLab> {
           }
         }
         // In A0 no witness was started, so there is nothing to ask.
-        const checkpoints = witness?.store.list(did, stream) ?? [];
+        const checkpoints = (witness?.store.list(did, stream) ?? []).filter(
+          (cp) => startRev === undefined || cp.rev > startRev,
+        );
         // Plain fetch: the library's default refuses the local PLC.
         const resolver = new IdResolver({
           plcUrl: env.PLC_URL,
@@ -296,9 +322,9 @@ async function openLab(env: LocalEnv, withWitness: boolean): Promise<OpenLab> {
         witness = undefined;
       }
       if (proxy !== undefined) {
-        const exited = once(proxy, "exit");
-        proxy.kill("SIGINT");
-        await exited;
+        // Does nothing if the proxy has already exited.
+        proxy.child.kill("SIGINT");
+        await proxy.exited;
         proxy = undefined;
       }
     },

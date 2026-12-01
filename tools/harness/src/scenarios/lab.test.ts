@@ -83,10 +83,15 @@ const stopWitness = vi.fn();
  *
  * @param seq - The head's seq.
  * @param eventCid - The event the head names.
+ * @param rev - The repo rev of the commit that carried it.
  * @returns The checkpoint.
  */
-function checkpoint(seq: number, eventCid: string): WitnessCheckpoint {
-  return { seq, eventCid } as WitnessCheckpoint;
+function checkpoint(
+  seq: number,
+  eventCid: string,
+  rev = "rev",
+): WitnessCheckpoint {
+  return { seq, eventCid, rev } as WitnessCheckpoint;
 }
 
 /**
@@ -126,7 +131,8 @@ function finishedChild(code: number): ChildProcess {
 
 /**
  * A `fault.mjs proxy` process that prints `line` when it starts and exits
- * when killed.
+ * when killed. Like a real process, it exits only once: killing one that
+ * has already exited does nothing.
  *
  * @param line - What it prints, or `null` to exit with code 1 instead.
  * @returns The child.
@@ -134,15 +140,22 @@ function finishedChild(code: number): ChildProcess {
 function proxyChild(line: string | null): ChildProcess {
   const child = new ChildProcess();
   const stdout = new PassThrough();
+  let exited = false;
+  const exit = (code: number) => {
+    if (exited) return;
+    exited = true;
+    child.emit("exit", code);
+  };
   Object.assign(child, {
     stdout,
     kill: vi.fn(() => {
-      setImmediate(() => child.emit("exit", 0));
+      if (exited) return false;
+      setImmediate(() => exit(0));
       return true;
     }),
   });
   setImmediate(() => {
-    if (line === null) child.emit("exit", 1);
+    if (line === null) exit(1);
     else stdout.write(line);
   });
   return child;
@@ -307,6 +320,24 @@ test("a tamper waits for the witness only when it moves the head", async () => {
   expect(compareWithWitness).not.toHaveBeenCalled();
 });
 
+test("with after, the audit leaves out checkpoints up to that rev", async () => {
+  const before = checkpoint(5, "event5", "3aaaaaaaaaa22");
+  const at = checkpoint(5, "rewritten5", "3bbbbbbbbbb22");
+  const after = checkpoint(6, "event6", "3cccccccccc22");
+  fakes.witnessStore.list.mockReturnValue([after, at, before]);
+  vi.mocked(runPublish).mockResolvedValue([
+    { seq: 6, rkey: "r6", cid: "event6", commitCid: "c", rev: after.rev },
+  ]);
+
+  await runSteps(async (lab) => {
+    await lab.startWitness({ after: at.rev });
+    await lab.publish(1);
+  }, "A1");
+
+  // The witness may or may not have been sent the commit at `after`.
+  expect(vi.mocked(compareWithWitness).mock.calls[0]?.[2]).toEqual([after]);
+});
+
 test("cutting the PDS audits through the blocked fault proxy", async () => {
   const proxy = proxyChild(
     "Proxying http://127.0.0.1:2584 to the PDS for consumer. Stop with Ctrl+C.\n",
@@ -342,10 +373,13 @@ test("cutting the PDS audits through the blocked fault proxy", async () => {
 });
 
 test("the fault tool's failures stop the run", async () => {
-  vi.mocked(spawn).mockReturnValueOnce(proxyChild(null));
+  // The proxy exits on its own, so cleanup must not wait for another exit.
+  const early = proxyChild(null);
+  vi.mocked(spawn).mockReturnValueOnce(early);
   await expect(runSteps((lab) => lab.cutPds())).rejects.toThrow(
     "the fault proxy exited before it started (exit 1)",
   );
+  expect(early.kill).toHaveReturnedWith(false);
 
   vi.mocked(spawn).mockReturnValueOnce(proxyChild("something else\n"));
   await expect(runSteps((lab) => lab.cutPds())).rejects.toThrow(

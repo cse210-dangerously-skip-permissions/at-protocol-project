@@ -29,16 +29,19 @@ function definitionOf(scenario: Scenario): LabScenarioDefinition {
 async function stepsOf(scenario: Scenario): Promise<string[]> {
   const calls: string[] = [];
   const record =
-    (name: string) =>
+    (name: string, result?: unknown) =>
     async (...args: unknown[]): Promise<never> => {
-      calls.push([name, ...args].join(" "));
-      return undefined as never;
+      const shown = args.map((arg) =>
+        typeof arg === "object" ? JSON.stringify(arg) : String(arg),
+      );
+      calls.push([name, ...shown].join(" "));
+      return result as never;
     };
   const lab: Lab = {
     startWitness: record("startWitness"),
     publish: record("publish"),
     edit: record("edit"),
-    rewrite: record("rewrite"),
+    rewrite: record("rewrite", { rev: "rewrite-rev" }),
     truncate: record("truncate"),
     withdraw: record("withdraw"),
     cutPds: record("cutPds"),
@@ -90,10 +93,16 @@ test.each([
   ["interior-edit", ["startWitness", "publish 5", "edit 3"]],
   ["suffix-rewrite", ["startWitness", "publish 5", "rewrite 3"]],
   ["truncation", ["startWitness", "publish 5", "truncate 3"]],
-  // The witness starts only after the rewrite, so it never saw the old CIDs.
+  // The witness starts only after the rewrite, and only checkpoints after
+  // the rewrite's rev count, so the old CIDs never reach the audit.
   [
     "rewrite-before-witness",
-    ["publish 5", "rewrite 3", "startWitness", "publish 1"],
+    [
+      "publish 5",
+      "rewrite 3",
+      'startWitness {"after":"rewrite-rev"}',
+      "publish 1",
+    ],
   ],
   ["signed-withdrawal", ["startWitness", "publish 5", "withdraw 2"]],
   ["pds-unreachable", ["startWitness", "publish 5", "cutPds"]],
