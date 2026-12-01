@@ -1,4 +1,3 @@
-import { inspect } from "node:util";
 import { type LocalEnv, log } from "@trustlab/contracts";
 import { fetchSnapshot, planRebuild } from "@trustlab/recovery";
 import {
@@ -13,13 +12,13 @@ import type { ConsumerStore } from "./store.js";
  *
  * @param env - Where the PDS and PLC are, and the publisher's DID.
  * @param store - The view to replace.
- * @returns Resolves once the view matches the snapshot.
+ * @returns The repo that was rebuilt and the rev the view is now at.
  * @throws SnapshotError if the repo can't be fetched or doesn't verify.
  */
 export async function rebuildFromSnapshot(
   env: LocalEnv,
   store: ConsumerStore,
-): Promise<void> {
+): Promise<{ did: string; rev: string }> {
   const snapshot = await fetchSnapshot({
     pdsUrl: env.PDS_URL,
     plcUrl: env.PLC_URL,
@@ -37,20 +36,45 @@ export async function rebuildFromSnapshot(
     `rebuilt did=${snapshot.did} rev=${snapshot.rev} events=${applied} gaps=${plan.gaps.length}`,
     console.log,
   );
+  return { did: snapshot.did, rev: snapshot.rev };
+}
+
+/**
+ * Read a repo's newest rev from the PDS.
+ *
+ * @param env - Where the PDS is.
+ * @param did - The repo.
+ * @returns The rev, or `null` if the PDS can't be reached or answers
+ *   something else.
+ */
+export async function fetchLatestRev(
+  env: LocalEnv,
+  did: string,
+): Promise<string | null> {
+  try {
+    const response = await fetch(
+      `${env.PDS_URL}/xrpc/com.atproto.sync.getLatestCommit?did=${encodeURIComponent(did)}`,
+    );
+    if (!response.ok) return null;
+    const body = (await response.json()) as { rev?: unknown } | null;
+    return typeof body?.rev === "string" ? body.rev : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Start the consumer so it catches up on its own after downtime.
  *
- * - No checkpoint (first run, or `--fresh`): rebuild the view from a
- *   snapshot, then follow the firehose from now.
+ * - No checkpoint (first run, or `--fresh`): subscribe and hold the live
+ *   feed, rebuild the view from a snapshot, apply the held commits the
+ *   snapshot does not already have, then go live (#71). An event published
+ *   while the consumer starts is neither missed nor applied twice.
  * - A checkpoint: resume the firehose from its cursor, which replays what
  *   was missed.
  * - The PDS rejects the cursor as being in the future (after `stack:reset`):
- *   forget it, rebuild from a snapshot, and the library reconnects from now.
- *
- * Events published between the snapshot and the firehose start can be
- * missed; #71 buffers the live feed during the rebuild to close that window.
+ *   forget it and do the same cutover. A rebuild that fails here is tried
+ *   again while commits stay held.
  *
  * ponytail: a cursor older than the PDS keeps is not caught. The PDS answers
  * with an `OutdatedCursor` #info frame, which `@atproto/sync` drops without
@@ -61,23 +85,24 @@ export async function rebuildFromSnapshot(
  * `allowlistFromEnv` allows.
  *
  * @param opts - Environment, store, allowlist, and an optional callback.
- * @returns A handle to stop the subscription.
+ * @returns A handle to stop the subscription, once the feed is live.
  * @throws SnapshotError if a needed startup rebuild fails.
  */
 export async function startConsumer(
-  opts: Omit<FirehoseOptions, "onCursorRejected">,
+  opts: Omit<FirehoseOptions, "rebuild" | "rebuildAtStart" | "latestRev">,
 ): Promise<RunningFirehose> {
   const { env, store } = opts;
-  if (store.getCheckpoint().cursor === null) {
-    await rebuildFromSnapshot(env, store);
-  }
-  return startFirehose({
+  const firehose = startFirehose({
     ...opts,
-    onCursorRejected: () => {
-      store.resetCursor();
-      return rebuildFromSnapshot(env, store).catch((error: unknown) => {
-        log("consumer", `rebuild failed: ${inspect(error)}`, console.error);
-      });
-    },
+    rebuild: () => rebuildFromSnapshot(env, store),
+    rebuildAtStart: store.getCheckpoint().cursor === null,
+    latestRev: (did) => fetchLatestRev(env, did),
   });
+  try {
+    await firehose.ready;
+  } catch (error) {
+    await firehose.stop();
+    throw error;
+  }
+  return firehose;
 }

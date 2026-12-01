@@ -50,7 +50,7 @@ The consumer writes the plan with `ConsumerStore.replaceRepo`, which replaces th
 - A commit stays even with no events left, since applying it still moves the cursor and rev forward.
 - An event whose CID differs from the one held is kept: applying it is a conflict, which the store reports.
 
-The result is in cursor order. `BufferedCommit` lists the fields it reads, and the consumer's `VerifiedCommit` fits it, so this package still does not import the consumer. Every buffered commit must belong to the repo that was rebuilt. Wiring it into the consumer's startup follows #45.
+The result is in cursor order. `BufferedCommit` lists the fields it reads, and the consumer's `VerifiedCommit` fits it, so this package still does not import the consumer. Every buffered commit must belong to the repo that was rebuilt. The consumer's `startFirehose` does the buffering and calls it (see "Cutover" in the consumer README).
 
 The integration test is `tests/integration/recovery.test.ts`. Run it with `npm run stack:up`, then `npm run test:integration`.
 

@@ -9,7 +9,8 @@ import {
 } from "@trustlab/contracts";
 import type { Snapshot } from "@trustlab/recovery";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { startConsumer } from "./restart.js";
+import { startFirehose } from "./firehose.js";
+import { rebuildFromSnapshot, startConsumer } from "./restart.js";
 import { ConsumerStore } from "./store.js";
 
 // Stand-ins for the network: the firehose library keeps its options so the
@@ -17,6 +18,12 @@ import { ConsumerStore } from "./store.js";
 const lib = vi.hoisted(() => ({
   opts: undefined as unknown,
   fetchSnapshot: vi.fn<() => Promise<Snapshot>>(),
+  // Whether `start()` asks for the cursor, as the library does when it
+  // opens a connection.
+  connects: true,
+  destroyed: false,
+  // The rev the PDS reports as the repo's newest, or `null` for no answer.
+  latestRev: null as string | null,
 }));
 vi.mock("@atproto/sync", () => ({
   Firehose: class {
@@ -24,9 +31,13 @@ vi.mock("@atproto/sync", () => ({
       lib.opts = opts;
     }
     start() {
+      if (lib.connects) {
+        (lib.opts as { runner: { getCursor(): unknown } }).runner.getCursor();
+      }
       return Promise.resolve();
     }
     destroy() {
+      lib.destroyed = true;
       return Promise.resolve();
     }
   },
@@ -94,16 +105,98 @@ function libOpts(): LibOptions {
   return lib.opts as LibOptions;
 }
 
+/** What the test passes to `startConsumer`, with short waits. */
+function options() {
+  return {
+    env,
+    store,
+    allow: (did: string) => did === DID,
+    retryDelayMs: 5,
+  };
+}
+
+/**
+ * Deliver one commit the way the library does: one `trackEvent` call whose
+ * handler passes each write to `handleEvent`.
+ *
+ * @param cursor - The commit's firehose seq.
+ * @param rev - Its repo rev.
+ * @param writes - Its event writes: a create by default, or an update or
+ *   delete of the event at `seq`.
+ * @returns Resolves when our code has handled the commit.
+ */
+function deliver(
+  cursor: number,
+  rev: string,
+  writes: { seq: number; cid?: string; op?: "create" | "update" | "delete" }[],
+): Promise<void> {
+  const { runner, handleEvent } = libOpts();
+  return runner!.trackEvent(DID, cursor, async () => {
+    for (const write of writes) {
+      const stored = event(write.seq);
+      const cid = write.cid ?? stored.cid;
+      await handleEvent({
+        event: write.op ?? "create",
+        did: DID,
+        rev,
+        collection: EVENT_NSID,
+        rkey: stored.rkey,
+        cid: { toString: () => cid },
+        record: stored.record,
+      } as unknown as Event);
+    }
+  });
+}
+
+/** Tell our code the PDS refused the cursor, then reconnect as the library does. */
+function rejectCursor(): void {
+  const futureCursor = Object.assign(new Error("Cursor in the future."), {
+    error: "FutureCursor",
+  });
+  libOpts().onError(
+    new Error("error on firehose subscription", { cause: futureCursor }),
+  );
+  libOpts().runner!.getCursor();
+}
+
+/** A snapshot that stays pending until the test releases it. */
+function pendingSnapshot(): (snap: Snapshot) => void {
+  let release!: (snap: Snapshot) => void;
+  lib.fetchSnapshot.mockReturnValueOnce(
+    new Promise((resolve) => (release = resolve)),
+  );
+  return release;
+}
+
+/** The `seq:cid` of every event in the view, lowest seq first. */
+function view(): string[] {
+  return store.getEvents(DID, "releases").map((e) => `${e.seq}:${e.cid}`);
+}
+
 beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   store = new ConsumerStore(":memory:");
   lib.opts = undefined;
+  lib.connects = true;
+  lib.destroyed = false;
+  lib.latestRev = null;
   lib.fetchSnapshot.mockReset();
+  // `getLatestCommit` on the PDS, the only request our code makes itself.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      lib.latestRev === null
+        ? new Response("{}", { status: 500 })
+        : Response.json({ cid: CID, rev: lib.latestRev }),
+    ),
+  );
 });
 
 afterEach(() => {
   store.close();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -119,7 +212,7 @@ test("with no checkpoint, rebuilds from a snapshot before following the feed", a
     head: { releases: head },
   });
 
-  await startConsumer({ env, store, allow: (did) => did === DID });
+  await startConsumer(options());
 
   expect(store.getEvents(DID, "releases").map((e) => e.seq)).toEqual([
     1, 2, 3, 4, 5,
@@ -134,76 +227,404 @@ test("with no checkpoint, rebuilds from a snapshot before following the feed", a
 test("with a checkpoint, resumes from the cursor without a snapshot", async () => {
   store.applyCommit({ cursor: 42, did: DID, rev: "rev-a", events: [] });
 
-  await startConsumer({ env, store, allow: (did) => did === DID });
+  await startConsumer(options());
 
   expect(lib.fetchSnapshot).not.toHaveBeenCalled();
   expect(libOpts().runner!.getCursor()).toBe(42);
 });
 
+test("subscribes before it asks for the snapshot", async () => {
+  lib.connects = false;
+  lib.fetchSnapshot.mockResolvedValue(snapshot(2, "rev-b"));
+
+  const starting = startConsumer(options());
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  // The library has not opened a connection yet, so no snapshot either: one
+  // taken now could miss a commit made before the subscription exists.
+  expect(lib.fetchSnapshot).not.toHaveBeenCalled();
+
+  libOpts().runner!.getCursor();
+  await starting;
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(1);
+  expect(view()).toEqual(["1:cid-1", "2:cid-2"]);
+});
+
+test("commits that arrive during the startup rebuild are held, then drained", async () => {
+  const release = pendingSnapshot();
+  const starting = startConsumer(options());
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalled());
+
+  // Published while the consumer starts. The snapshot ends up at rev-c with
+  // events 1 to 3, so the first two commits are already in it.
+  await deliver(10, "rev-b", [{ seq: 2 }]);
+  await deliver(11, "rev-c", [{ seq: 3 }]);
+  await deliver(12, "rev-d", [{ seq: 4 }]);
+  await deliver(13, "rev-e", [{ seq: 5 }]);
+  // Held, not applied: the view is still empty.
+  expect(view()).toEqual([]);
+  expect(store.getCheckpoint().cursor).toBeNull();
+
+  release(snapshot(3, "rev-c"));
+  await starting;
+
+  // Nothing missing and nothing twice.
+  expect(view()).toEqual([
+    "1:cid-1",
+    "2:cid-2",
+    "3:cid-3",
+    "4:cid-4",
+    "5:cid-5",
+  ]);
+  expect(store.getCheckpoint()).toMatchObject({
+    cursor: 13,
+    revs: { [DID]: "rev-e" },
+  });
+});
+
+test("a commit after the cutover is applied live", async () => {
+  lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-c"));
+  await startConsumer(options());
+
+  await deliver(12, "rev-d", [{ seq: 4 }]);
+
+  expect(view()).toHaveLength(4);
+  expect(store.getCheckpoint().cursor).toBe(12);
+});
+
+test("a held commit that repeats a snapshot event does not duplicate or conflict", async () => {
+  const release = pendingSnapshot();
+  const starting = startConsumer(options());
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalled());
+
+  await deliver(11, "rev-c", [{ seq: 3 }]);
+  // Newer than the snapshot's rev, but one of its events is in the snapshot.
+  await deliver(12, "rev-d", [{ seq: 3 }, { seq: 4 }]);
+  release(snapshot(3, "rev-c"));
+  await starting;
+
+  expect(view()).toEqual(["1:cid-1", "2:cid-2", "3:cid-3", "4:cid-4"]);
+  expect(console.error).not.toHaveBeenCalled();
+});
+
+test("a held delete followed by a create restores the event in the audit view", async () => {
+  const release = pendingSnapshot();
+  const starting = startConsumer(options());
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalled());
+
+  await deliver(11, "rev-c", [{ seq: 3 }]);
+  // Both are newer than the snapshot, which holds seq 1 with this CID.
+  await deliver(12, "rev-d", [{ seq: 1, op: "delete" }]);
+  await deliver(13, "rev-e", [{ seq: 1 }]);
+  release(snapshot(3, "rev-c"));
+  await starting;
+
+  // Same as applying both commits directly: the create brings seq 1 back.
+  expect(store.auditEvents(DID, "releases").map((e) => e.seq)).toEqual([
+    1, 2, 3,
+  ]);
+  expect(store.getCheckpoint()).toMatchObject({
+    cursor: 13,
+    revs: { [DID]: "rev-e" },
+  });
+});
+
 test("when the PDS rejects the cursor as in the future, forgets it and rebuilds", async () => {
   store.applyCommit({ cursor: 900, did: DID, rev: "rev-a", events: [] });
   lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-b"));
-  await startConsumer({ env, store, allow: (did) => did === DID });
+  await startConsumer(options());
 
-  const futureCursor = Object.assign(new Error("Cursor in the future."), {
-    error: "FutureCursor",
-  });
-  libOpts().onError(
-    new Error("error on firehose subscription", { cause: futureCursor }),
-  );
+  rejectCursor();
 
   // The library reconnects with whatever getCursor says: now nothing.
   expect(libOpts().runner!.getCursor()).toBeUndefined();
+  await vi.waitFor(() => expect(view()).toHaveLength(3));
+});
+
+test("a commit that arrives during the FutureCursor rebuild is applied after it", async () => {
+  store.applyCommit({ cursor: 900, did: DID, rev: "rev-a", events: [] });
+  await startConsumer(options());
+  const release = pendingSnapshot();
+
+  rejectCursor();
+  // The reconnect delivers commits before the snapshot is back: one the
+  // snapshot has, and a newer one.
+  await deliver(1, "rev-b", [{ seq: 3 }]);
+  await deliver(2, "rev-c", [{ seq: 4 }]);
+  expect(view()).toEqual([]);
+  release(snapshot(3, "rev-b"));
+
   await vi.waitFor(() =>
-    expect(store.getEvents(DID, "releases")).toHaveLength(3),
+    expect(store.getEvents(DID, "releases").map((e) => e.seq)).toEqual([
+      1, 2, 3, 4,
+    ]),
+  );
+  expect(store.getCheckpoint()).toMatchObject({
+    cursor: 2,
+    revs: { [DID]: "rev-c" },
+  });
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(1);
+});
+
+test("a failed FutureCursor rebuild is tried again while commits stay held", async () => {
+  store.applyCommit({ cursor: 900, did: DID, rev: "rev-a", events: [] });
+  await startConsumer(options());
+  let failRelease!: (error: Error) => void;
+  lib.fetchSnapshot
+    .mockReturnValueOnce(
+      new Promise((_resolve, reject) => (failRelease = reject)),
+    )
+    .mockResolvedValue(snapshot(3, "rev-b"));
+
+  rejectCursor();
+  await deliver(3, "rev-b", [{ seq: 3 }]);
+  await deliver(4, "rev-c", [{ seq: 4 }]);
+  failRelease(new Error("pds-unreachable"));
+  // The rebuild has failed, and the commit must not set the cursor: with a
+  // cursor, the next start would resume instead of rebuilding.
+  await new Promise((resolve) => setTimeout(resolve, 1));
+  expect(store.getCheckpoint().cursor).toBeNull();
+  expect(view()).toEqual([]);
+
+  await vi.waitFor(() =>
+    expect(store.getEvents(DID, "releases").map((e) => e.seq)).toEqual([
+      1, 2, 3, 4,
+    ]),
+  );
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(2);
+  expect(store.getCheckpoint().cursor).toBe(4);
+});
+
+test("the view is audited after a FutureCursor rebuild, with no commit needed", async () => {
+  store.applyCommit({ cursor: 900, did: DID, rev: "rev-a", events: [] });
+  lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-b"));
+  await startConsumer(options());
+  expect(store.latestVerdicts()).toEqual([]);
+
+  rejectCursor();
+
+  await vi.waitFor(() =>
+    expect(store.latestVerdicts()).toMatchObject([
+      { did: DID, stream: "releases" },
+    ]),
   );
 });
 
-test("a commit that arrives during the FutureCursor rebuild waits for it", async () => {
-  store.applyCommit({ cursor: 900, did: DID, rev: "rev-a", events: [] });
-  await startConsumer({ env, store, allow: (did) => did === DID });
-  let finishSnapshot!: (snap: Snapshot) => void;
-  lib.fetchSnapshot.mockReturnValue(
-    new Promise((resolve) => (finishSnapshot = resolve)),
+test("takes another snapshot when a quiet feed may not be live yet", async () => {
+  lib.fetchSnapshot
+    .mockResolvedValueOnce(snapshot(3, "rev-c"))
+    .mockResolvedValue(snapshot(4, "rev-d"));
+  // Nothing arrived on the feed, yet the PDS has a commit newer than the
+  // snapshot: it was made before the subscription was live.
+  lib.latestRev = "rev-d";
+
+  await startConsumer(options());
+
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(2);
+  expect(view()).toHaveLength(4);
+  expect(store.getCheckpoint().revs[DID]).toBe("rev-d");
+});
+
+test("takes another snapshot when every held commit is newer than the first", async () => {
+  const release = pendingSnapshot();
+  lib.fetchSnapshot.mockResolvedValue(snapshot(5, "rev-e"));
+  const starting = startConsumer(options());
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalled());
+
+  // The feed's first commit is rev-e, but the snapshot is at rev-c. Nothing
+  // shows the feed was live for rev-d, so seq 4 may have been lost.
+  await deliver(13, "rev-e", [{ seq: 5 }]);
+  release(snapshot(3, "rev-c"));
+  await starting;
+
+  // The second snapshot reaches the held commit, which proves the overlap.
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(2);
+  expect(view()).toEqual([
+    "1:cid-1",
+    "2:cid-2",
+    "3:cid-3",
+    "4:cid-4",
+    "5:cid-5",
+  ]);
+});
+
+test("a quiet repo needs one snapshot", async () => {
+  lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-c"));
+  lib.latestRev = "rev-c";
+
+  await startConsumer(options());
+
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(1);
+});
+
+test("goes live after a bounded number of snapshots when the overlap is never shown", async () => {
+  lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-c"));
+  // Such as a repo that keeps getting writes outside our collections.
+  lib.latestRev = "rev-z";
+
+  await startConsumer(options());
+
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(5);
+  await deliver(12, "rev-zz", [{ seq: 4 }]);
+  expect(view()).toHaveLength(4);
+});
+
+test("goes live when the PDS can't say what its newest rev is", async () => {
+  lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-c"));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      throw new Error("ECONNREFUSED");
+    }),
   );
 
-  const futureCursor = Object.assign(new Error("Cursor in the future."), {
-    error: "FutureCursor",
-  });
-  libOpts().onError(
-    new Error("error on firehose subscription", { cause: futureCursor }),
+  await startConsumer(options());
+
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(1);
+  expect(view()).toHaveLength(3);
+
+  // Nor when it answers with something that is not a rev.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ rev: 7 })),
   );
-  // The reconnect delivers a newer commit before the snapshot is back.
+  const other = new ConsumerStore(":memory:");
+  const consumer = await startConsumer({ ...options(), store: other });
+  expect(other.getEvents(DID, "releases")).toHaveLength(3);
+  await consumer.stop();
+  other.close();
+});
+
+test("a commit that arrives while the PDS is asked for its newest rev counts", async () => {
+  lib.fetchSnapshot
+    .mockResolvedValueOnce(snapshot(3, "rev-c"))
+    .mockResolvedValue(snapshot(4, "rev-d"));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      // The feed turns out to be live: its first commit is newer than the
+      // first snapshot, so one more snapshot is needed to show the overlap.
+      await deliver(12, "rev-d", [{ seq: 4 }]);
+      return Response.json({ cid: CID, rev: "rev-d" });
+    }),
+  );
+
+  await startConsumer(options());
+
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(2);
+  expect(view()).toHaveLength(4);
+  // The second snapshot already has that commit, so the drain drops it.
+  expect(store.getCheckpoint()).toEqual({
+    cursor: null,
+    revs: { [DID]: "rev-d" },
+  });
+});
+
+test("a held commit that contradicts the snapshot is reported, and the rest still apply", async () => {
+  const release = pendingSnapshot();
+  const starting = startConsumer(options());
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalled());
+
+  await deliver(11, "rev-c", [{ seq: 3 }]);
+  // A create for a seq the snapshot holds under another CID.
+  await deliver(12, "rev-d", [{ seq: 2, cid: "cid-2-other" }]);
+  await deliver(13, "rev-e", [{ seq: 4 }]);
+  release(snapshot(3, "rev-c"));
+  await starting;
+
+  expect(view()).toEqual(["1:cid-1", "2:cid-2", "3:cid-3", "4:cid-4"]);
+  expect(console.error).toHaveBeenCalledWith(
+    expect.stringContaining("held commit seq=12 not saved"),
+  );
+});
+
+test("a held commit from another repo is applied as it is", async () => {
+  const OTHER = "did:plc:other";
+  const release = pendingSnapshot();
+  const starting = startConsumer({ ...options(), allow: () => true });
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalled());
+
+  await deliver(11, "rev-c", [{ seq: 3 }]);
   const { runner, handleEvent } = libOpts();
-  const live = event(4);
-  const delivered = runner!.trackEvent(DID, 1, async () => {
+  const stored = event(1);
+  // Its rev is below the snapshot's, but that rev belongs to another repo.
+  await runner!.trackEvent(OTHER, 12, async () => {
     await handleEvent({
       event: "create",
-      did: DID,
-      rev: "rev-c",
+      did: OTHER,
+      rev: "rev-a",
       collection: EVENT_NSID,
-      rkey: live.rkey,
-      cid: { toString: () => live.cid },
-      record: live.record,
+      rkey: stored.rkey,
+      cid: { toString: () => "other-1" },
+      record: stored.record,
     } as unknown as Event);
   });
-  // Give the commit every chance to run first; it must not.
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  finishSnapshot(snapshot(3, "rev-b"));
-  await delivered;
+  release(snapshot(3, "rev-c"));
+  await starting;
 
-  expect(store.getEvents(DID, "releases").map((e) => e.seq)).toEqual([
-    1, 2, 3, 4,
+  expect(store.getEvents(OTHER, "releases").map((e) => e.cid)).toEqual([
+    "other-1",
   ]);
-  expect(store.getCheckpoint()).toMatchObject({
-    cursor: 1,
-    revs: { [DID]: "rev-c" },
+  expect(view()).toHaveLength(3);
+});
+
+test("stopping during a startup cutover ends it", async () => {
+  pendingSnapshot();
+  lib.connects = false;
+  const starting = startConsumer(options());
+  await new Promise((resolve) => setTimeout(resolve, 5));
+
+  // Never connected, so the cutover is still waiting. Stop from outside.
+  libOpts().onError(new Error("socket closed", { cause: new Error("ECONN") }));
+  expect(lib.fetchSnapshot).not.toHaveBeenCalled();
+  lib.fetchSnapshot.mockReset();
+  lib.fetchSnapshot.mockRejectedValue(new Error("stopped"));
+  libOpts().runner!.getCursor();
+
+  await expect(starting).rejects.toThrow("stopped");
+  expect(lib.destroyed).toBe(true);
+});
+
+test("a second rejected cursor during a cutover does not start another", async () => {
+  store.applyCommit({ cursor: 900, did: DID, rev: "rev-a", events: [] });
+  await startConsumer(options());
+  const release = pendingSnapshot();
+
+  rejectCursor();
+  rejectCursor();
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalledTimes(1));
+  release(snapshot(3, "rev-b"));
+
+  await vi.waitFor(() => expect(view()).toHaveLength(3));
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(1);
+});
+
+test("startFirehose cuts over without a way to ask for the newest rev, or when asking fails", async () => {
+  lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-c"));
+  const base = {
+    env,
+    store,
+    allow: (did: string) => did === DID,
+    rebuild: () => rebuildFromSnapshot(env, store),
+    rebuildAtStart: true,
+  };
+
+  const first = startFirehose(base);
+  await first.ready;
+  expect(view()).toHaveLength(3);
+  await first.stop();
+
+  const second = startFirehose({
+    ...base,
+    latestRev: () => Promise.reject(new Error("no answer")),
   });
+  await second.ready;
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(2);
+  await second.stop();
 });
 
 test("other firehose errors keep the cursor", async () => {
   store.applyCommit({ cursor: 42, did: DID, rev: "rev-a", events: [] });
-  await startConsumer({ env, store, allow: (did) => did === DID });
+  await startConsumer(options());
 
   libOpts().onError(new Error("socket closed", { cause: new Error("ECONN") }));
 
@@ -211,11 +632,22 @@ test("other firehose errors keep the cursor", async () => {
   expect(lib.fetchSnapshot).not.toHaveBeenCalled();
 });
 
-test("a failed startup rebuild stops the start", async () => {
+test("a failed startup rebuild stops the start and closes the feed", async () => {
   lib.fetchSnapshot.mockRejectedValue(new Error("pds-unreachable"));
 
-  await expect(
-    startConsumer({ env, store, allow: (did) => did === DID }),
-  ).rejects.toThrow("pds-unreachable");
-  expect(lib.opts).toBeUndefined();
+  await expect(startConsumer(options())).rejects.toThrow("pds-unreachable");
+  expect(lib.destroyed).toBe(true);
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(1);
+});
+
+test("stopping ends a rebuild that keeps failing", async () => {
+  store.applyCommit({ cursor: 900, did: DID, rev: "rev-a", events: [] });
+  const consumer = await startConsumer({ ...options(), retryDelayMs: 60_000 });
+  lib.fetchSnapshot.mockRejectedValue(new Error("pds-unreachable"));
+
+  rejectCursor();
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalled());
+  await consumer.stop();
+
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(1);
 });

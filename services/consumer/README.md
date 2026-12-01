@@ -13,11 +13,25 @@ Verified firehose subscription, DID allowlist, view, and checkpoint.
 
 `startConsumer` (`src/restart.ts`) is what `consume` runs, so a restart catches up on its own:
 
-- No checkpoint (first run, or `--fresh`): rebuild the view from a verified `getRepo` snapshot (`@trustlab/recovery`), then follow the firehose from now.
+- No checkpoint (first run, or `--fresh`): cut over from a snapshot to the live feed, as below.
 - A checkpoint: resume the firehose from its cursor, which replays what was missed.
-- The PDS rejects the cursor as in the future (`FutureCursor`, such as after `stack:reset`): `resetCursor()`, rebuild from a snapshot, and the library reconnects from now.
+- The PDS rejects the cursor as in the future (`FutureCursor`, such as after `stack:reset`): `resetCursor()`, then the same cutover.
 
-Events published between a snapshot and the firehose start can be missed; #71 closes that window. A cursor older than the PDS keeps is not caught, because `@atproto/sync` drops the `OutdatedCursor` #info frame.
+A cursor older than the PDS keeps is not caught, because `@atproto/sync` drops the `OutdatedCursor` #info frame.
+
+### Cutover
+
+A rebuild and the live feed are joined so that an event published while the consumer starts is neither missed nor applied twice (#71). `startFirehose` does it when given `rebuild`:
+
+1. Hold every commit that arrives, instead of applying it.
+2. Wait for the library to connect, then rebuild the view from a verified `getRepo` snapshot (`@trustlab/recovery`).
+3. Check the snapshot overlaps the feed. The library does not say when its socket is open, so a snapshot could be taken before the feed is live, and a commit made in between would be lost. A held commit at or below the snapshot's rev proves the feed was already delivering. If commits are held but all are newer, another snapshot is taken. If none are held, `getLatestCommit` must agree the snapshot's rev is the newest, or another snapshot is taken. After five snapshots it goes live anyway and logs a warning.
+4. In one step of the commit queue, pass the held commits through `drainBuffer`, apply what it returns, and stop holding.
+5. Audit the rebuilt repo, so verdicts do not wait for the next commit.
+
+A rebuild that fails after `FutureCursor` is tried again, with a delay that doubles up to 30 seconds, while commits stay held. So a failed rebuild is never followed by a commit that sets the cursor and makes the next start skip the rebuild. A failed startup rebuild is different: it fails `startConsumer`.
+
+One case is left: a repo with no commits during the cutover, whose socket is still not open after the snapshot and the `getLatestCommit` call have both returned. A commit in that sliver is missed until a later rebuild.
 
 ## Freshness
 
