@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   eventRkey,
   headRkey,
+  isDid,
   isSeq,
   isStreamName,
   MAX_SEQ,
@@ -23,6 +24,31 @@ describe("stream names", () => {
       expect(isStreamName(stream)).toBe(false);
     },
   );
+});
+
+describe("isDid", () => {
+  test.each([
+    "did:plc:yke7faifuyp4lwaz7s3bg5ks",
+    "did:web:example.com",
+    "did:key:zQ3shXjHeiBuRCKmM36cuYnm7YEMzhGnCmCyW92sRJ9pribSF",
+    `did:plc:${"a".repeat(2040)}`,
+  ])("accepts %s", (did) => {
+    expect(isDid(did)).toBe(true);
+  });
+
+  test.each([
+    "",
+    "did:",
+    "did:plc:",
+    "did:PLC:abc",
+    "plc:abc",
+    "did:plc:abc:",
+    "did:plc:a b",
+    "did:plc:abc?x=1",
+    `did:plc:${"a".repeat(2041)}`,
+  ])("rejects %j", (did) => {
+    expect(isDid(did)).toBe(false);
+  });
 });
 
 describe("isSeq", () => {
