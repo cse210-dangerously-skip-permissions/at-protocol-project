@@ -12,6 +12,11 @@ export {
 } from "./firehose.js";
 export { rebuildFromSnapshot, startConsumer } from "./restart.js";
 export {
+  DEFAULT_FRESHNESS_MS,
+  freshnessMs,
+  freshVerdict,
+} from "./freshness.js";
+export {
   ConsumerStore,
   readLatestVerdicts,
   DEFAULT_DB,
