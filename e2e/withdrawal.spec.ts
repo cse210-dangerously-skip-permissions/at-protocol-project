@@ -117,12 +117,22 @@ test("a signed withdrawal is accepted by the chain auditor", async () => {
   });
   const events = snapshot.events.filter((event) => event.stream === stream);
   expect(events.map((event) => event.seq)).toEqual([1, 2, 3, EVENTS + 1]);
-  expect(events.at(-1)?.record).toMatchObject({
+  const withdrawal = events.at(-1);
+  expect(withdrawal?.record).toMatchObject({
     kind: "withdraw",
     refSeq: 2,
   });
 
-  expect(validateChain(events, snapshot.head[stream])).toEqual({
+  // validateChain accepts a chain with no head, so check the head separately:
+  // it must point at the withdrawal.
+  const head = snapshot.head[stream];
+  expect(head).toMatchObject({
+    stream,
+    seq: EVENTS + 1,
+    eventCid: withdrawal?.cid,
+  });
+
+  expect(validateChain(events, head)).toEqual({
     verdict: "accept",
     reason: "ok",
   });
