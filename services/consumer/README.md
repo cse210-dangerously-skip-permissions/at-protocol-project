@@ -21,13 +21,13 @@ Events published between a snapshot and the firehose start can be missed; #71 cl
 
 ## Freshness
 
-`freshVerdict(stored, verifiedAsOf, now, maxAgeMs)` (`src/freshness.ts`) decides what verdict to report. If the last successful check against the PDS is older than `FRESHNESS_MS` (default 30 seconds, read with `freshnessMs`), or there never was one, the answer is `unknown` with reason `stale`, whatever the stored verdict was. Each verdict stores the last verified PDS observation separately from the time of the audit.
+`freshVerdict(stored, verifiedAsOf, now, maxAgeMs)` (`src/freshness.ts`) decides what verdict to report. If the last successful check against the PDS is older than `FRESHNESS_MS` (default 30 seconds, read with `freshnessMs`), or there never was one, the answer is `unknown` with reason `stale`, whatever the stored verdict was. Each verdict stores the last verified PDS observation separately from the time of the audit. A check is a verified commit from the firehose or a verified snapshot, so a stream with no new commits also goes stale: no fresh evidence means `unknown`. `trustlab audit` applies the rule and prints the time as `verified`; `e2e/pds-unreachable.spec.ts` (story #24) cuts the consumer off with the fault proxy and sees `unknown`.
 
 ## Auditing
 
 The consumer audits every known stream on startup. After each applied commit it audits the committing DID’s streams. The audit uses the current verified heads, event updates and deletions while retaining original events in the view. A signed event or head that fails validation at a known stream key yields a conflict until that record is replaced or deleted. SQLite keeps the latest verdict, reason, evidence and check time for each DID and stream. Run `npx trustlab audit [--db <path>]` to print them.
 
-By default only the chain is checked (A0). Set `WITNESS_URL` to the witness HTTP service's base URL for A1. Checkpoints from `GET /checkpoints?did=…&stream=…` must validate against the contracts and the publisher's DID signing key.
+By default only the chain is checked (A0). Set `WITNESS_URL` to the witness HTTP service's base URL for A1, such as `http://127.0.0.1:2590` from `npm run witness` ([services/witness](../witness/README.md#run)). Checkpoints from `GET /checkpoints?did=…&stream=…` must validate against the contracts and the publisher's DID signing key.
 
 ## Allowlist
 

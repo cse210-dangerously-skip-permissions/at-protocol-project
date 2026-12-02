@@ -8,6 +8,9 @@ export const HEAD_NSID = "dev.trustlab.head";
 export const MAX_SEQ = 999_999_999_999;
 
 const STREAM_PATTERN = /^[a-z][a-z0-9]{0,31}$/;
+// AT's DID syntax: any method, so a `did:key` (the S0 publisher) passes too.
+const DID_PATTERN = /^did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]$/;
+const MAX_DID_LENGTH = 2048;
 const EVENT_RKEY_PATTERN = /^([a-z][a-z0-9]{0,31})-(\d{12})$/;
 const HEAD_RKEY_PATTERN = /^head-([a-z][a-z0-9]{0,31})$/;
 
@@ -21,6 +24,20 @@ const HEAD_RKEY_PATTERN = /^head-([a-z][a-z0-9]{0,31})$/;
  */
 export function isStreamName(stream: string): boolean {
   return STREAM_PATTERN.test(stream);
+}
+
+/**
+ * Whether a string has the syntax of a DID, as AT Protocol defines it:
+ * `did:`, a lowercase method, and an identifier, at most 2048 characters.
+ * The method is not checked against a list, so `did:plc`, `did:web`, and the
+ * `did:key` that names an S0 publisher all pass. It says nothing about
+ * whether the DID resolves.
+ *
+ * @param did - The candidate DID.
+ * @returns True for a syntactically valid DID.
+ */
+export function isDid(did: string): boolean {
+  return did.length <= MAX_DID_LENGTH && DID_PATTERN.test(did);
 }
 
 /**

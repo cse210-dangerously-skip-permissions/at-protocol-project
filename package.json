@@ -29,6 +29,7 @@
     "codegen:check": "node scripts/codegen.mjs --check",
     "harness": "tsx tools/harness/src/cli.ts",
     "consume": "tsx services/consumer/src/main.ts",
+    "witness": "tsx services/witness/src/main.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "husky",

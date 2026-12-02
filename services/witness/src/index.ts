@@ -7,3 +7,13 @@ export {
   type WitnessStore,
 } from "./witness.js";
 export { CheckpointStore } from "./store.js";
+export {
+  type ApiReply,
+  answer,
+  type CheckpointReader,
+  DEFAULT_WITNESS_PORT,
+  type RunningWitnessApi,
+  startWitnessApi,
+  type WitnessApiOptions,
+  witnessPort,
+} from "./api.js";
