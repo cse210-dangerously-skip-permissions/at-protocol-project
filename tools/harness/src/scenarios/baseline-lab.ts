@@ -36,7 +36,8 @@ class Unreachable extends Error {}
  *
  * - The workload, tampers, and withdrawal give the same records and CIDs.
  * - In S1 a witness (#85) is polled after each write that moves the head,
- *   and the run checks it stored that head, as A1 waits for its witness.
+ *   each published event included, and the run checks it stored that head,
+ *   as A1 waits for its witness.
  *   It starts at the live tail like the AT witness: a head the server held
  *   before `startWitness` is left out of the audit, so `after` is not needed.
  * - The audit reads the stream as a fresh consumer configured with the URL
@@ -112,13 +113,19 @@ export async function openBaselineLab(
     },
 
     async publish(count) {
-      const published: LabEvent[] = await publishWorkload(publisher, {
-        stream,
-        count,
-        seed,
-      });
-      const last = published.at(-1);
-      if (last !== undefined) await witnessed(last.seq, last.cid);
+      // One event at a time, so the S1 witness captures every head, as the
+      // AT witness sees every commit (ADR-007, "same capture trigger").
+      const published: LabEvent[] = [];
+      for (let i = 0; i < count; i++) {
+        for (const event of await publishWorkload(publisher, {
+          stream,
+          count: 1,
+          seed,
+        })) {
+          published.push(event);
+          await witnessed(event.seq, event.cid);
+        }
+      }
       return published;
     },
 

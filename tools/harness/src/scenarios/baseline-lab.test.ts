@@ -42,8 +42,8 @@ test("S0 asks no witness, and S1 audits a checkpoint per head", async () => {
     ),
   );
   expect(s0?.counts?.[metricKeys.checkpoints]).toBe(0);
-  // The head after the five events, then after the withdrawal.
-  expect(s1?.counts?.[metricKeys.checkpoints]).toBe(2);
+  // One per head, as on AT: five events, then the withdrawal.
+  expect(s1?.counts?.[metricKeys.checkpoints]).toBe(6);
   expect(s1?.counts?.[metricKeys.proofBytesMax]).toBeGreaterThan(0);
   expect(s1?.timingsMs?.[metricKeys.recovery]).toBeGreaterThan(0);
 });
