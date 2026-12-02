@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { loadLocalEnv, log } from "@trustlab/contracts";
+import { type LocalEnv, loadLocalEnv, log } from "@trustlab/contracts";
 import { allowlistFromEnv } from "./allowlist.js";
 import { witnessClient } from "./audit.js";
 import { startConsumer } from "./restart.js";
@@ -47,6 +47,28 @@ export function parseConsumeArgs(
 }
 
 /**
+ * Pick the PDS and PLC to use. `--pds` comes first, then the `PDS_URL` and
+ * `PLC_URL` environment variables (Compose sets them to its service names),
+ * then `.env.local`.
+ *
+ * @param localEnv - The values from `.env.local`.
+ * @param pds - The `--pds` argument, if given.
+ * @param vars - The process environment.
+ * @returns `localEnv` with the PDS and PLC URLs picked.
+ */
+export function networkEnv(
+  localEnv: LocalEnv,
+  pds: string | undefined,
+  vars: NodeJS.ProcessEnv,
+): LocalEnv {
+  return {
+    ...localEnv,
+    PDS_URL: pds ?? vars.PDS_URL ?? localEnv.PDS_URL,
+    PLC_URL: vars.PLC_URL ?? localEnv.PLC_URL,
+  };
+}
+
+/**
  * Run the consumer until Ctrl+C: follow the firehose and save verified
  * events from the publisher in `.env.local`.
  *
@@ -76,12 +98,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
 
   const { db } = args;
-  const localEnv = loadLocalEnv();
-  const env = {
-    ...localEnv,
-    PDS_URL: args.pds ?? process.env.PDS_URL ?? localEnv.PDS_URL,
-    PLC_URL: process.env.PLC_URL ?? localEnv.PLC_URL,
-  };
+  const env = networkEnv(loadLocalEnv(), args.pds, process.env);
   const store = new ConsumerStore(db);
   const firehose = await startConsumer({
     env,
