@@ -221,9 +221,12 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
         (cause as { error?: unknown }).error === "FutureCursor"
       ) {
         // The library keeps retrying with the store's cursor, so forget it
-        // first; the reconnect then starts from now, into the hold.
+        // first; the reconnect then starts from now, into the hold. Forget
+        // the held position too: a cutover that is already running keeps
+        // its hold, and its position is from the rejected timeline.
         if (opts.rebuild !== undefined) {
           store.resetCursor();
+          lastHeldSeq = undefined;
           // With retries on, the cutover never rejects.
           void beginCutover(opts.rebuild, true);
         }
