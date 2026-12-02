@@ -330,6 +330,20 @@ test("a new hold forgets the position of the one before", async () => {
   expect(libOpts().runner!.getCursor()).toBeUndefined();
 });
 
+test("a rejected cursor during a running hold forgets the held position", async () => {
+  pendingSnapshot();
+  void startConsumer(options());
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalled());
+  await deliver(900, "rev-b", [{ seq: 2 }]);
+  expect(libOpts().runner!.getCursor()).toBe(900);
+
+  // The PDS is reset while the startup hold is still running. The running
+  // cutover keeps its hold, but 900 is now in the future.
+  rejectCursor();
+
+  expect(libOpts().runner!.getCursor()).toBeUndefined();
+});
+
 test("a commit after the cutover is applied live", async () => {
   lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-c"));
   await startConsumer(options());
