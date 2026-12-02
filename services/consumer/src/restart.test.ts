@@ -281,6 +281,55 @@ test("commits that arrive during the startup rebuild are held, then drained", as
   });
 });
 
+test("a reconnect during the hold resumes after the last frame received", async () => {
+  const release = pendingSnapshot();
+  const starting = startConsumer(options());
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalled());
+  const { runner } = libOpts();
+
+  // Nothing received yet: a reconnect still starts from now.
+  expect(runner!.getCursor()).toBeUndefined();
+
+  await deliver(10, "rev-b", [{ seq: 2 }]);
+  await deliver(11, "rev-c", [{ seq: 3 }]);
+  // Held, so the stored cursor has not moved. A reconnect from now would
+  // skip whatever was committed while the socket was down.
+  expect(store.getCheckpoint().cursor).toBeNull();
+  expect(runner!.getCursor()).toBe(11);
+
+  // A frame with no writes for us still moves the position.
+  await runner!.trackEvent(DID, 12, async () => {});
+  expect(runner!.getCursor()).toBe(12);
+
+  // The PDS sends again from there; a commit sent twice is applied once.
+  await deliver(13, "rev-d", [{ seq: 4 }]);
+  await deliver(13, "rev-d", [{ seq: 4 }]);
+  release(snapshot(3, "rev-c"));
+  await starting;
+
+  expect(view()).toEqual(["1:cid-1", "2:cid-2", "3:cid-3", "4:cid-4"]);
+  // Live again: the cursor comes from the store.
+  expect(runner!.getCursor()).toBe(13);
+  expect(store.getCheckpoint().cursor).toBe(13);
+});
+
+test("a new hold forgets the position of the one before", async () => {
+  const release = pendingSnapshot();
+  const starting = startConsumer(options());
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalled());
+  await deliver(900, "rev-b", [{ seq: 3 }]);
+  await deliver(901, "rev-c", [{ seq: 4 }]);
+  release(snapshot(3, "rev-b"));
+  await starting;
+  expect(store.getCheckpoint().cursor).toBe(901);
+
+  // The PDS was reset: its seqs start over, so 901 is in the future.
+  pendingSnapshot();
+  rejectCursor();
+
+  expect(libOpts().runner!.getCursor()).toBeUndefined();
+});
+
 test("a commit after the cutover is applied live", async () => {
   lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-c"));
   await startConsumer(options());

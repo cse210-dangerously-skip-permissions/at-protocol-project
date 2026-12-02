@@ -23,7 +23,7 @@ A cursor older than the PDS keeps is not caught, because `@atproto/sync` drops t
 
 A rebuild and the live feed are joined so that an event published while the consumer starts is neither missed nor applied twice (#71). `startFirehose` does it when given `rebuild`:
 
-1. Hold every commit that arrives, instead of applying it.
+1. Hold every commit that arrives, instead of applying it. If the socket drops during the hold, the reconnect resumes after the last frame received, since the stored cursor does not move while nothing is applied.
 2. Wait for the library to connect, then rebuild the view from a verified `getRepo` snapshot (`@trustlab/recovery`).
 3. Check the snapshot overlaps the feed. The library does not say when its socket is open, so a snapshot could be taken before the feed is live, and a commit made in between would be lost. A held commit at or below the snapshot's rev proves the feed was already delivering. If commits are held but all are newer, another snapshot is taken. If none are held, `getLatestCommit` must agree the snapshot's rev is the newest, or another snapshot is taken. After five snapshots it goes live anyway and logs a warning.
 4. In one step of the commit queue, pass the held commits through `drainBuffer`, apply what it returns, and stop holding.

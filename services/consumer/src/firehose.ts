@@ -95,7 +95,8 @@ const MAX_RETRY_DELAY_MS = 30_000;
  * with `rebuildAtStart` or when the PDS rejects the cursor as in the future,
  * commits are not applied but held:
  *
- * 1. Hold every commit that arrives from now on.
+ * 1. Hold every commit that arrives from now on. A reconnect during the
+ *    hold resumes after the last frame received, not from now.
  * 2. Wait for the library to (re)connect, then run `rebuild`. The snapshot
  *    is taken after the subscription was requested, so a commit made after
  *    it is on the feed.
@@ -126,6 +127,9 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
   // While a rebuild runs, commits are held here and not applied.
   let holding = false;
   let held: VerifiedCommit[] = [];
+  // The firehose seq of the last frame received during the hold, whether or
+  // not it had writes for us.
+  let lastHeldSeq: number | undefined;
   let cutover: Promise<void> | null = null;
   let stopped = false;
   const stopping = new AbortController();
@@ -161,9 +165,15 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
         const waiting = onConnect;
         onConnect = [];
         for (const resolve of waiting) resolve();
+        // Nothing is applied during a hold, so the stored cursor does not
+        // move. A reconnect has to resume after the last frame received,
+        // or the commits made while the socket was down are never sent and
+        // the drain would apply later ones over the gap.
+        if (holding && lastHeldSeq !== undefined) return lastHeldSeq;
         return store.getCheckpoint().cursor ?? undefined;
       },
       trackEvent: (did, seq, handler) => {
+        if (holding) lastHeldSeq = seq;
         queue = queue
           .then(async () => {
             writes = [];
@@ -362,6 +372,7 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
     if (cutover !== null) return cutover;
     holding = true;
     held = [];
+    lastHeldSeq = undefined;
     const connected = nextConnect();
     cutover = runCutover(rebuild, retry, connected).finally(() => {
       cutover = null;
