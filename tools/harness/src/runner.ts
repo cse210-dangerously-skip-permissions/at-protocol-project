@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Verdict } from "@trustlab/contracts";
 import { runPublish } from "@trustlab/publisher";
+import { suite } from "./scenarios/index.js";
 
 const configs = ["A0", "A1", "S0", "S1"] as const;
 
@@ -23,10 +24,29 @@ export interface ScenarioOutcome {
   timingsMs?: Record<string, number>;
 }
 
+/** The part of a verdict ADR-007 predicts: the kind and the reason. */
+export type ExpectedVerdict = Pick<Verdict, "verdict" | "reason">;
+
 /** An experiment that executes once against a freshly seeded stack. */
 export interface Scenario {
   name: string;
+  /** The verdict ADR-007 predicts in each configuration, for scenarios that audit. */
+  expected?: Partial<Record<RunContext["config"], ExpectedVerdict>>;
+  /**
+   * Why the scenario cannot run in `config` here, or `undefined` when it can.
+   * Checked before the stack is reset.
+   */
+  unavailable?(config: RunContext["config"]): Promise<string | undefined>;
   run(ctx: RunContext): Promise<ScenarioOutcome>;
+}
+
+/** Thrown by `runScenario` when a scenario cannot run in a configuration. Nothing was reset. */
+export class ScenarioSkippedError extends Error {
+  /** @param reason - Why the scenario was skipped. */
+  constructor(reason: string) {
+    super(reason);
+    this.name = "ScenarioSkippedError";
+  }
 }
 
 /** A completed run as stored in the daily results file. */
@@ -58,7 +78,18 @@ const scenarios: Scenario[] = [
       };
     },
   },
+  ...suite,
 ];
+
+/**
+ * Every scenario the runner knows, smoke first, then the suite in ADR-007's
+ * order.
+ *
+ * @returns The scenarios.
+ */
+export function listScenarios(): readonly Scenario[] {
+  return scenarios;
+}
 
 /** Load previous runs for this UTC day, preserving results across invocations. */
 async function readRows(path: string): Promise<unknown[]> {
@@ -75,7 +106,16 @@ async function readRows(path: string): Promise<unknown[]> {
   return rows;
 }
 
-/** Reset and seed the local stack for each repetition, recording each success before continuing. */
+/**
+ * Reset and seed the local stack for each repetition, recording each success
+ * before continuing.
+ *
+ * @param name - The scenario to run.
+ * @param opts - The configuration and how many repetitions.
+ * @returns The rows written, one per run.
+ * @throws ScenarioSkippedError, before anything is reset, if the scenario
+ *   cannot run in that configuration.
+ */
 export async function runScenario(
   name: string,
   opts: { config: RunContext["config"]; runs: number },
@@ -86,6 +126,8 @@ export async function runScenario(
     throw new Error(`Unknown configuration: ${opts.config}`);
   if (!Number.isSafeInteger(opts.runs) || opts.runs < 1)
     throw new Error("Runs must be a positive integer");
+  const skipped = await scenario.unavailable?.(opts.config);
+  if (skipped !== undefined) throw new ScenarioSkippedError(skipped);
 
   const stackScript = fileURLToPath(
     new URL("../../../infra/scripts/stack.mjs", import.meta.url),

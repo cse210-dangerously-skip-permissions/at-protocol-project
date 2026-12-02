@@ -7,12 +7,12 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@atproto/crypto": "^0.5.7",
     "@atproto/lex-data": "^0.1.10",
     "@atproto/repo": "^0.11.5",
     "@trustlab/contracts": "*"
   },
   "devDependencies": {
-    "@atproto/crypto": "^0.5.7",
     "@atproto/sync": "^0.4.25"
   }
 }

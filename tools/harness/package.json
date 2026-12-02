@@ -14,7 +14,10 @@
     "@atproto/sync": "^0.4.25",
     "@atproto/xrpc-server": "^0.13.11",
     "@trustlab/auditor": "*",
+    "@trustlab/consumer": "*",
     "@trustlab/contracts": "*",
-    "@trustlab/publisher": "*"
+    "@trustlab/publisher": "*",
+    "@trustlab/recovery": "*",
+    "@trustlab/witness": "*"
   }
 }

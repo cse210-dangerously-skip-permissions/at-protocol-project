@@ -1,6 +1,13 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { formatAudit } from "./audit.js";
-import { readLatestVerdicts, DEFAULT_DB } from "@trustlab/consumer";
+import {
+  DEFAULT_DB,
+  freshnessMs,
+  freshVerdict,
+  readLatestVerdicts,
+} from "@trustlab/consumer";
 import { isConfig, runScenario } from "@trustlab/harness";
 import { runPublisherCli } from "@trustlab/publisher";
 
@@ -25,20 +32,42 @@ interface Command {
   run?: (argv: readonly string[], io: CliIo) => Promise<number>;
 }
 
-// Each command without `run` becomes a one-line call once its package exports the function (#59).
-const commands: Record<string, Command> = {
-  stack: {
-    summary: "Start, stop, reset, or seed the local AT stack",
-    usage: `Usage: trustlab stack <up|down|reset|seed>
+const STACK_USAGE = `Usage: trustlab stack <up|down|reset|seed>
 
-Manage the local PDS and PLC in Docker.
+Manage the local PDS, PLC, witness and consumer in Docker.
 
   up     Start the stack and write .env.local
   down   Stop the stack
   reset  Delete the stack's data volumes
-  seed   Create the seeded accounts
+  seed   Create the seeded accounts`;
 
-Not implemented yet: use npm run stack:<command> for now.`,
+// Each command without `run` becomes a one-line call once its package exports the function (#59).
+const commands: Record<string, Command> = {
+  stack: {
+    summary: "Start, stop, reset, or seed the local AT stack",
+    usage: STACK_USAGE,
+    run: async (argv, io) => {
+      if (argv.includes("--help")) {
+        io.log(STACK_USAGE);
+        return 0;
+      }
+      const [action] = argv;
+      if (
+        argv.length !== 1 ||
+        !action ||
+        !["up", "down", "reset", "seed"].includes(action)
+      ) {
+        io.error(STACK_USAGE);
+        return 2;
+      }
+      const script = fileURLToPath(
+        new URL("../../../infra/scripts/stack.mjs", import.meta.url),
+      );
+      return (
+        spawnSync(process.execPath, [script, action], { stdio: "inherit" })
+          .status ?? 1
+      );
+    },
   },
   publish: {
     summary: "Publish seeded events to the local PDS",
@@ -189,10 +218,20 @@ async function demo(argv: readonly string[], io: CliIo): Promise<number> {
   }
 }
 
-/** Print the latest persisted verdicts from the selected consumer database. */
+/**
+ * Print the latest persisted verdicts from the selected consumer database.
+ * A verdict whose last PDS check is older than `FRESHNESS_MS` prints as
+ * `unknown`/`stale` (`freshVerdict`).
+ *
+ * @param argv - The arguments after `audit`.
+ * @param io - Where output goes.
+ * @returns The exit code.
+ */
 async function audit(argv: readonly string[], io: CliIo): Promise<number> {
   let db: string;
+  let maxAgeMs: number;
   try {
+    maxAgeMs = freshnessMs(process.env.FRESHNESS_MS);
     const { values } = parseArgs({
       args: [...argv],
       options: {
@@ -201,7 +240,9 @@ async function audit(argv: readonly string[], io: CliIo): Promise<number> {
       },
     });
     if (values.help) {
-      io.log("Usage: trustlab audit [--db <path>]");
+      io.log(
+        "Usage: trustlab audit [--db <path>]\n\nA verdict not checked against the PDS within FRESHNESS_MS (default 30000) prints as unknown/stale.",
+      );
       return 0;
     }
     db = values.db;
@@ -210,7 +251,12 @@ async function audit(argv: readonly string[], io: CliIo): Promise<number> {
     return 2;
   }
   try {
-    io.log(formatAudit(readLatestVerdicts(db)).trimEnd());
+    const now = new Date();
+    const rows = readLatestVerdicts(db).map((row) => ({
+      ...row,
+      verdict: freshVerdict(row.verdict, row.verifiedAsOf, now, maxAgeMs),
+    }));
+    io.log(formatAudit(rows).trimEnd());
     return 0;
   } catch (error) {
     io.error(String(error));
