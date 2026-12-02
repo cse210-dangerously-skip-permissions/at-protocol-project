@@ -19,9 +19,30 @@ npm run harness -- --scenario smoke --runs 2
 
 Each repetition deletes the local stack's data volumes, starts the stack, and seeds its accounts. Smoke publishes one deterministic event and records the event count. Its `timingsMs.publish` measures the whole `runPublish` call, including login, the head read, and the write. Scenarios that need to exclude login time can pass an existing session to `runPublish`. Only scenarios that audit a stream return a verdict.
 
-`--runs` defaults to 1 and `--config` to `A0`. The runner passes the selected configuration (`A0`, `A1`, `S0`, or `S1`) and one-based run number to the scenario. To add a scenario, implement `Scenario` and add it to the list in `src/runner.ts`.
+`--runs` defaults to 1 and `--config` to `A0`. Both `--scenario` and `--config` take a comma-separated list, and `--scenario all` runs the scenario suite below. The runner passes the selected configuration (`A0`, `A1`, `S0`, or `S1`) and one-based run number to the scenario. Each command prints a table of expected against actual verdicts and exits 1 if any run's verdict or reason differs from its prediction. To add a scenario, implement `Scenario` and add it to the list in `src/runner.ts`. A scenario with `expected` is compared with it; one with `unavailable` is skipped, before the stack is reset, in any configuration where that returns a reason.
 
 Each completed run appends a row to the JSON array in `results/<UTC start date>/<scenario>.json`. Each row includes a unique `runId`. The harness sets `RUN_ID` for each repetition so publisher, consumer, and witness logs can be matched to that row. Run numbers restart at 1 for each invocation. A failed step stops the command with a nonzero exit code and keeps previously completed rows. The runner uses `results/.running` to prevent overlapping resets. If a process is forcibly terminated, remove this empty directory after confirming the runner has stopped.
+
+## Scenario suite
+
+```sh
+npm run harness -- --scenario all --config A0,A1
+```
+
+`src/scenarios/` has one file per row of ADR-007's predicted verdicts (#81). Each publishes the same seeded workload (stream `releases`, seed 1, five events), breaks it or not, and then audits it as a fresh consumer: an empty in-memory `ConsumerStore` rebuilt from a verified `getRepo` snapshot, checked with `compareWithWitness`. The steps are the same in every configuration. In A1 a witness runs in the harness process and the audit gets its checkpoints, checked against the key in the publisher's DID document (ADR-003 rule 3). In A0 no witness is started and none is asked.
+
+| Scenario                 | Steps                                                                     | A0                            | A1                            |
+| ------------------------ | ------------------------------------------------------------------------- | ----------------------------- | ----------------------------- |
+| `interior-edit`          | Publish 5, `tamper edit` seq 3                                            | `conflict` (`broken-link`)    | `conflict` (`broken-link`)    |
+| `suffix-rewrite`         | Publish 5, `tamper rewrite` from 3                                        | `accept` (`no-witness`)       | `conflict` (`rewritten`)      |
+| `truncation`             | Publish 5, `tamper truncate` to 3                                         | `accept` (`no-witness`)       | `conflict` (`truncated`)      |
+| `rewrite-before-witness` | Publish 5, `tamper rewrite` from 3, then start the witness and publish 1  | `accept` (`no-witness`)       | `accept` (`extends-witness`)  |
+| `signed-withdrawal`      | Publish 5, withdraw seq 2                                                 | `accept` (`no-witness`)       | `accept` (`extends-witness`)  |
+| `pds-unreachable`        | Publish 5, then `fault block consumer`; the audit reads through the proxy | `unknown` (`pds-unreachable`) | `unknown` (`pds-unreachable`) |
+
+Except in `rewrite-before-witness`, the witness starts before the first publish. After each write that moves the head, the run waits until the witness has stored that head, so every run of a cell audits the same checkpoints. In `rewrite-before-witness`, the PDS can still send the witness commits from just before it connected, including the rewrite itself, so the audit uses only checkpoints after the rewrite's repo rev. Every run then audits the same single checkpoint, at seq 6. `pds-unreachable` starts the fault proxy (#56) on its fixed consumer ports, so nothing else may hold 2584 and 2585 while it runs, and it is skipped with a message if `infra/scripts/fault.mjs` is missing.
+
+Each scenario also has ADR-007's S0 and S1 predictions, and `src/scenarios/scenarios.test.ts` checks all four columns against the ADR. Until the baseline has a source adapter (#84) and a witness source (#85), S0 and S1 cells are reported as skipped. The rows record `recovery` (snapshot fetch and rebuild) and the `verifyCheckpoints` keys from `src/metrics.ts`.
 
 ## Baseline server (S0)
 
@@ -52,3 +73,32 @@ await verifyHead(server.publicKey, signed); // true
 - **One change at a time.** Writes are queued and each is one SQLite transaction, like one AT commit, so appends never reuse a seq and a reader never sees a tamper halfway. `close()` waits for queued writes and can be called twice.
 
 Storage is `node:sqlite` (`dbPath`, default in memory). `tests/integration/baseline.test.ts` runs the same workload and tampers on the PDS and on S0 and compares the CIDs.
+
+## Sources
+
+A fresh consumer reads a stream through a `StreamSource` (`src/source.ts`, #84), and `auditStream(source, stream, witness?)` runs `compareWithWitness` on what it read. The audit logic never sees which setup the events came from, so the same rules run in all four cells of ADR-007.
+
+```ts
+const verdictA0 = await auditStream(atSource(env), "releases");
+const verdictS0 = await auditStream(
+  baselineSource({ url: server.url, publicKey: server.publicKey }),
+  "releases",
+);
+// A1 and S1 pass the witness's checkpoints and a verifier.
+const verdictA1 = await auditStream(atSource(env), "releases", {
+  checkpoints,
+  verify: pinnedVerifier(didDocKey),
+});
+```
+
+|                      | `atSource(env)` (A0, A1)                             | `baselineSource({ url, publicKey })` (S0, S1)                 |
+| -------------------- | ---------------------------------------------------- | ------------------------------------------------------------- |
+| Reads                | A `getRepo` snapshot, planned into events (#43, #44) | `GET .../events` and `GET .../head`                           |
+| Checks the publisher | Commit signature against the DID document's key      | Head signature against the configured key                     |
+| `did` on each event  | The publisher's DID                                  | The public key, the only name S0 has for the publisher        |
+| `"unreachable"`      | The snapshot fails with `pds-unreachable`            | A failed connection, or an error status other than a head 404 |
+| Throws               | The repo doesn't verify, or the PLC can't be read    | The head isn't signed by the key, or an answer is malformed   |
+
+S0 serves the events and the head in separate requests, so `baselineSource` reads the events again after the head and retries, up to three times, if they changed. One read never mixes two states of a stream, just as one AT commit can't.
+
+Without `witness`, no witness is queried, as ADR-007 requires for A0 and S0. `tests/integration/source.test.ts` runs the same workload and tamper on the PDS and on S0 and checks that both give ADR-007's verdict for each scenario.

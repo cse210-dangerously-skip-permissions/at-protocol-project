@@ -131,6 +131,13 @@ test("audit reads the latest verdict per stream in stable order", async () => {
     const store = new ConsumerStore(path);
     try {
       expect((await run("audit", "--db", path)).out).toBe("no streams audited");
+      // A verified commit is a successful check against the PDS just now.
+      store.applyCommit({
+        cursor: 1,
+        did: "did:example:p",
+        rev: "r1",
+        events: [],
+      });
       for (const stream of ["z", "a"])
         store.saveVerdict(
           "did:example:p",
@@ -139,7 +146,7 @@ test("audit reads the latest verdict per stream in stable order", async () => {
             verdict: "accept",
             reason: "ok",
           },
-          null,
+          "r1",
         );
       store.saveVerdict(
         "did:example:p",
@@ -149,15 +156,66 @@ test("audit reads the latest verdict per stream in stable order", async () => {
           reason: "broken-link",
           evidence: { seq: 2 },
         },
-        null,
+        "r1",
       );
       const { out, code } = await run("audit", "--db", path);
       expect(code).toBe(0);
       expect(out).toMatch(/^stream a .*reason {4}broken-link.*stream z /s);
+      expect(out).toMatch(/verified {2}\d{4}-\d\d-\d\dT/);
     } finally {
       store.close();
     }
   } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("audit reports a verdict never checked against the PDS, or checked too long ago, as stale", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "audit-cli-"));
+  const path = join(dir, "consumer.db");
+  const store = new ConsumerStore(path);
+  try {
+    store.applyCommit({
+      cursor: 1,
+      did: "did:example:p",
+      rev: "r1",
+      events: [],
+    });
+    store.saveVerdict(
+      "did:example:p",
+      "a",
+      { verdict: "accept", reason: "ok" },
+      "r1",
+    );
+    // Never checked: no verified commit or snapshot for this DID.
+    store.saveVerdict(
+      "did:example:q",
+      "b",
+      { verdict: "accept", reason: "ok" },
+      null,
+    );
+
+    const fresh = await run("audit", "--db", path);
+    expect(fresh.out).toMatch(
+      /stream a .*verdict {3}accept\n {2}reason {4}ok/s,
+    );
+    expect(fresh.out).toMatch(
+      /stream b .*verdict {3}unknown\n {2}reason {4}stale\n.*verified {2}-/s,
+    );
+
+    // Checked, but longer ago than the threshold.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    vi.stubEnv("FRESHNESS_MS", "10");
+    const old = await run("audit", "--db", path);
+    expect(old.out).toMatch(
+      /stream a .*verdict {3}unknown\n {2}reason {4}stale/s,
+    );
+
+    vi.stubEnv("FRESHNESS_MS", "soon");
+    expect((await run("audit", "--db", path)).code).toBe(2);
+  } finally {
+    vi.unstubAllEnvs();
+    store.close();
     rmSync(dir, { recursive: true });
   }
 });

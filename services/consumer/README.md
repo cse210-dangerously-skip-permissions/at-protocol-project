@@ -35,7 +35,7 @@ One case is left: a repo with no commits during the cutover, whose socket is sti
 
 ## Freshness
 
-`freshVerdict(stored, verifiedAsOf, now, maxAgeMs)` (`src/freshness.ts`) decides what verdict to report. If the last successful check against the PDS is older than `FRESHNESS_MS` (default 30 seconds, read with `freshnessMs`), or there never was one, the answer is `unknown` with reason `stale`, whatever the stored verdict was. Each verdict stores the last verified PDS observation separately from the time of the audit.
+`freshVerdict(stored, verifiedAsOf, now, maxAgeMs)` (`src/freshness.ts`) decides what verdict to report. If the last successful check against the PDS is older than `FRESHNESS_MS` (default 30 seconds, read with `freshnessMs`), or there never was one, the answer is `unknown` with reason `stale`, whatever the stored verdict was. Each verdict stores the last verified PDS observation separately from the time of the audit. A check is a verified commit from the firehose or a verified snapshot, so a stream with no new commits also goes stale: no fresh evidence means `unknown`. `trustlab audit` applies the rule and prints the time as `verified`; `e2e/pds-unreachable.spec.ts` (story #24) cuts the consumer off with the fault proxy and sees `unknown`.
 
 ## Auditing
 
