@@ -73,6 +73,63 @@ services:
       timeout: 5s
       retries: 60
 
+  witness:
+    build:
+      context: ..
+      dockerfile: services/witness/Dockerfile
+    environment:
+      PDS_URL: http://pds:2583
+      PLC_URL: http://plc:2582
+      WITNESS_HOST: 0.0.0.0
+    depends_on:
+      pds:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:2590:2590"
+    volumes:
+      - ../.env.local:/app/.env.local:ro
+      - witness-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - --env-file=.env.local
+        - -e
+        - "fetch('http://127.0.0.1:2590/checkpoints?stream=health&did=' + encodeURIComponent(process.env.PUBLISHER_DID)).then(r => process.exit(r.ok ? 0 : 1))"
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  consumer:
+    build:
+      context: ..
+      dockerfile: services/consumer/Dockerfile
+    environment:
+      PDS_URL: http://pds:2583
+      PLC_URL: http://plc:2582
+      WITNESS_URL: http://witness:2590
+    depends_on:
+      witness:
+        condition: service_healthy
+    volumes:
+      - ../.env.local:/app/.env.local:ro
+      - consumer-data:/data
+    healthcheck:
+      # The firehose holds a TCP connection to PDS port 2583 (0A17 in procfs).
+      test:
+        [
+          "CMD",
+          "awk",
+          '$$3 ~ /:0A17$$/ && $$4 == "01" {live=1} END {exit !live}',
+          "/proc/net/tcp",
+          "/proc/net/tcp6",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
 volumes:
+  consumer-data:
+  witness-data:
   plc-db:
   pds-data:

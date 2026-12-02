@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { formatAudit } from "./audit.js";
 import {
@@ -30,20 +32,42 @@ interface Command {
   run?: (argv: readonly string[], io: CliIo) => Promise<number>;
 }
 
-// Each command without `run` becomes a one-line call once its package exports the function (#59).
-const commands: Record<string, Command> = {
-  stack: {
-    summary: "Start, stop, reset, or seed the local AT stack",
-    usage: `Usage: trustlab stack <up|down|reset|seed>
+const STACK_USAGE = `Usage: trustlab stack <up|down|reset|seed>
 
-Manage the local PDS and PLC in Docker.
+Manage the local PDS, PLC, witness and consumer in Docker.
 
   up     Start the stack and write .env.local
   down   Stop the stack
   reset  Delete the stack's data volumes
-  seed   Create the seeded accounts
+  seed   Create the seeded accounts`;
 
-Not implemented yet: use npm run stack:<command> for now.`,
+// Each command without `run` becomes a one-line call once its package exports the function (#59).
+const commands: Record<string, Command> = {
+  stack: {
+    summary: "Start, stop, reset, or seed the local AT stack",
+    usage: STACK_USAGE,
+    run: async (argv, io) => {
+      if (argv.includes("--help")) {
+        io.log(STACK_USAGE);
+        return 0;
+      }
+      const [action] = argv;
+      if (
+        argv.length !== 1 ||
+        !action ||
+        !["up", "down", "reset", "seed"].includes(action)
+      ) {
+        io.error(STACK_USAGE);
+        return 2;
+      }
+      const script = fileURLToPath(
+        new URL("../../../infra/scripts/stack.mjs", import.meta.url),
+      );
+      return (
+        spawnSync(process.execPath, [script, action], { stdio: "inherit" })
+          .status ?? 1
+      );
+    },
   },
   publish: {
     summary: "Publish seeded events to the local PDS",
