@@ -19,9 +19,30 @@ npm run harness -- --scenario smoke --runs 2
 
 Each repetition deletes the local stack's data volumes, starts the stack, and seeds its accounts. Smoke publishes one deterministic event and records the event count. Its `timingsMs.publish` measures the whole `runPublish` call, including login, the head read, and the write. Scenarios that need to exclude login time can pass an existing session to `runPublish`. Only scenarios that audit a stream return a verdict.
 
-`--runs` defaults to 1 and `--config` to `A0`. The runner passes the selected configuration (`A0`, `A1`, `S0`, or `S1`) and one-based run number to the scenario. To add a scenario, implement `Scenario` and add it to the list in `src/runner.ts`.
+`--runs` defaults to 1 and `--config` to `A0`. Both `--scenario` and `--config` take a comma-separated list, and `--scenario all` runs the scenario suite below. The runner passes the selected configuration (`A0`, `A1`, `S0`, or `S1`) and one-based run number to the scenario. Each command prints a table of expected against actual verdicts and exits 1 if any run's verdict or reason differs from its prediction. To add a scenario, implement `Scenario` and add it to the list in `src/runner.ts`. A scenario with `expected` is compared with it; one with `unavailable` is skipped, before the stack is reset, in any configuration where that returns a reason.
 
 Each completed run appends a row to the JSON array in `results/<UTC start date>/<scenario>.json`. Each row includes a unique `runId`. The harness sets `RUN_ID` for each repetition so publisher, consumer, and witness logs can be matched to that row. Run numbers restart at 1 for each invocation. A failed step stops the command with a nonzero exit code and keeps previously completed rows. The runner uses `results/.running` to prevent overlapping resets. If a process is forcibly terminated, remove this empty directory after confirming the runner has stopped.
+
+## Scenario suite
+
+```sh
+npm run harness -- --scenario all --config A0,A1
+```
+
+`src/scenarios/` has one file per row of ADR-007's predicted verdicts (#81). Each publishes the same seeded workload (stream `releases`, seed 1, five events), breaks it or not, and then audits it as a fresh consumer: an empty in-memory `ConsumerStore` rebuilt from a verified `getRepo` snapshot, checked with `compareWithWitness`. The steps are the same in every configuration. In A1 a witness runs in the harness process and the audit gets its checkpoints, checked against the key in the publisher's DID document (ADR-003 rule 3). In A0 no witness is started and none is asked.
+
+| Scenario                 | Steps                                                                     | A0                            | A1                            |
+| ------------------------ | ------------------------------------------------------------------------- | ----------------------------- | ----------------------------- |
+| `interior-edit`          | Publish 5, `tamper edit` seq 3                                            | `conflict` (`broken-link`)    | `conflict` (`broken-link`)    |
+| `suffix-rewrite`         | Publish 5, `tamper rewrite` from 3                                        | `accept` (`no-witness`)       | `conflict` (`rewritten`)      |
+| `truncation`             | Publish 5, `tamper truncate` to 3                                         | `accept` (`no-witness`)       | `conflict` (`truncated`)      |
+| `rewrite-before-witness` | Publish 5, `tamper rewrite` from 3, then start the witness and publish 1  | `accept` (`no-witness`)       | `accept` (`extends-witness`)  |
+| `signed-withdrawal`      | Publish 5, withdraw seq 2                                                 | `accept` (`no-witness`)       | `accept` (`extends-witness`)  |
+| `pds-unreachable`        | Publish 5, then `fault block consumer`; the audit reads through the proxy | `unknown` (`pds-unreachable`) | `unknown` (`pds-unreachable`) |
+
+Except in `rewrite-before-witness`, the witness starts before the first publish. After each write that moves the head, the run waits until the witness has stored that head, so every run of a cell audits the same checkpoints. In `rewrite-before-witness`, the PDS can still send the witness commits from just before it connected, including the rewrite itself, so the audit uses only checkpoints after the rewrite's repo rev. Every run then audits the same single checkpoint, at seq 6. `pds-unreachable` starts the fault proxy (#56) on its fixed consumer ports, so nothing else may hold 2584 and 2585 while it runs, and it is skipped with a message if `infra/scripts/fault.mjs` is missing.
+
+Each scenario also has ADR-007's S0 and S1 predictions, and `src/scenarios/scenarios.test.ts` checks all four columns against the ADR. Until the baseline has a source adapter (#84) and a witness source (#85), S0 and S1 cells are reported as skipped. The rows record `recovery` (snapshot fetch and rebuild) and the `verifyCheckpoints` keys from `src/metrics.ts`.
 
 ## Baseline server (S0)
 
