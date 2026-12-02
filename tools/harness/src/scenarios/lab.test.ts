@@ -1,6 +1,7 @@
 import { ChildProcess, spawn } from "node:child_process";
 import { access } from "node:fs/promises";
 import { PassThrough } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { compareWithWitness } from "@trustlab/auditor";
 import { loadLocalEnv, type WitnessCheckpoint } from "@trustlab/contracts";
 import { runAmend, runPublish, runTamper } from "@trustlab/publisher";
@@ -310,7 +311,7 @@ test("A1 waits for the witness to see each head and audits its checkpoints", asy
 });
 
 test("a tamper waits for the witness only when it moves the head", async () => {
-  fakes.witnessStore.list.mockReturnValue([checkpoint(5, "rewritten5")]);
+  fakes.witnessStore.list.mockReturnValue([checkpoint(5, "rewritten5", "r")]);
   vi.mocked(runTamper)
     .mockResolvedValueOnce({ events: [], commitCid: "c", rev: "r" })
     .mockResolvedValueOnce({
@@ -343,6 +344,35 @@ test("a tamper waits for the witness only when it moves the head", async () => {
   // The witness is stopped even though a step failed.
   expect(stopWitness).toHaveBeenCalledOnce();
   expect(compareWithWitness).not.toHaveBeenCalled();
+});
+
+test("a truncation back to a witnessed head waits for its own commit", async () => {
+  const earlier = checkpoint(3, "event3", "rev3");
+  const truncated = checkpoint(3, "event3", "rev6");
+  fakes.witnessStore.list
+    .mockReturnValueOnce([earlier])
+    .mockReturnValueOnce([earlier])
+    .mockReturnValue([truncated, earlier]);
+  vi.mocked(runTamper).mockResolvedValue({
+    events: [],
+    head: { seq: 3, eventCid: "event3" },
+    commitCid: "c",
+    rev: "rev6",
+  });
+
+  await runSteps(async (lab) => {
+    await lab.startWitness();
+    await lab.truncate(3);
+  }, "A1");
+
+  // Two polls found only the earlier commit, the third the truncation.
+  expect(vi.mocked(sleep).mock.calls.filter(([ms]) => ms === 100)).toHaveLength(
+    2,
+  );
+  expect(vi.mocked(compareWithWitness).mock.calls[0]?.[2]).toEqual([
+    truncated,
+    earlier,
+  ]);
 });
 
 test("with after, the audit leaves out checkpoints up to that rev", async () => {
