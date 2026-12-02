@@ -59,18 +59,9 @@ export async function main(argv: readonly string[]): Promise<number> {
     return 0;
   }
 
-  const localEnv = loadLocalEnv();
-  const env = {
-    ...localEnv,
-    PDS_URL: process.env.PDS_URL ?? localEnv.PDS_URL,
-    PLC_URL: process.env.PLC_URL ?? localEnv.PLC_URL,
-  };
+  const env = loadLocalEnv();
   const store = new CheckpointStore(args.db);
-  const api = await startWitnessApi({
-    store,
-    port,
-    host: process.env.WITNESS_HOST,
-  });
+  const api = await startWitnessApi({ store, port });
   const witness = startWitness({
     env,
     store,

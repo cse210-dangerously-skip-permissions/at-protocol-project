@@ -20,7 +20,7 @@ Exit codes: 0 success, 2 bad arguments, 1 anything else.
 
 | Command                          | Calls                 | State                   |
 | -------------------------------- | --------------------- | ----------------------- |
-| `stack up\|down\|reset\|seed`    | `infra/scripts`       | works                   |
+| `stack up\|down\|reset\|seed`    | `infra/scripts`       | not implemented         |
 | `publish`, `correct`, `withdraw` | `@trustlab/publisher` | works; needs the stack  |
 | `tamper edit\|rewrite\|truncate` | `@trustlab/publisher` | works; needs the stack  |
 | `consume [--fresh]`              | `@trustlab/consumer`  | not implemented         |

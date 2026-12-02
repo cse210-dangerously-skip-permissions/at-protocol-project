@@ -77,11 +77,7 @@ export async function main(argv: readonly string[]): Promise<number> {
 
   const { db } = args;
   const localEnv = loadLocalEnv();
-  const env = {
-    ...localEnv,
-    PDS_URL: args.pds ?? process.env.PDS_URL ?? localEnv.PDS_URL,
-    PLC_URL: process.env.PLC_URL ?? localEnv.PLC_URL,
-  };
+  const env = { ...localEnv, PDS_URL: args.pds ?? localEnv.PDS_URL };
   const store = new ConsumerStore(db);
   const firehose = await startConsumer({
     env,

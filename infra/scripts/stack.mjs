@@ -20,8 +20,9 @@ const localEnvFile = join(infraDir, "..", ".env.local");
 // The commands.
 
 /**
- * `npm run stack:up`: create the secrets file if it is missing, start the AT network,
- * check it and seed accounts, then wait for the witness and consumer.
+ * `npm run stack:up`: create the secrets file if it is missing, start every
+ * container, wait until all are healthy, run the checks, then seed the
+ * test accounts.
  *
  * @returns {Promise<number>} The exit code.
  */
@@ -32,14 +33,7 @@ async function up() {
   console.log(
     "Starting the local AT network. The first run builds the PLC image, which takes a few minutes.",
   );
-  const code = compose([
-    "up",
-    "--detach",
-    "--wait",
-    "--wait-timeout",
-    "900",
-    "pds",
-  ]);
+  const code = compose(["up", "--detach", "--wait", "--wait-timeout", "900"]);
   if (code !== 0) {
     console.error(
       "The stack did not become healthy. See `npm run stack:logs`.",
@@ -47,19 +41,7 @@ async function up() {
     return code;
   }
   const checked = await check();
-  if (checked !== 0) return checked;
-  const seeded = await seed();
-  if (seeded !== 0) return seeded;
-  const built = compose(["build", "witness", "consumer"]);
-  if (built !== 0) return built;
-  return compose([
-    "up",
-    "--detach",
-    "--wait",
-    "--wait-timeout",
-    "120",
-    "consumer",
-  ]);
+  return checked === 0 ? seed() : checked;
 }
 
 /**
