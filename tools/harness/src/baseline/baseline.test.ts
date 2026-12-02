@@ -1,5 +1,5 @@
 import { Secp256k1Keypair } from "@atproto/crypto";
-import { parseEventRecord } from "@trustlab/contracts";
+import { ContractError, parseEventRecord } from "@trustlab/contracts";
 import {
   makeWorkload,
   recordCid,
@@ -309,7 +309,7 @@ describe("the signed head", () => {
       { ...good, head: { ...good.head, stream: "Bad" } },
       { ...good, head: { ...good.head, eventCid: 5 } },
     ]) {
-      expect(() => parseSignedHead(bad)).toThrow(TypeError);
+      expect(() => parseSignedHead(bad)).toThrow(ContractError);
     }
   });
 });
