@@ -23,6 +23,14 @@ Each repetition deletes the local stack's data volumes, starts the stack, and se
 
 Each completed run appends a row to the JSON array in `results/<UTC start date>/<scenario>.json`. Each row includes a unique `runId`. The harness sets `RUN_ID` for each repetition so publisher, consumer, and witness logs can be matched to that row. Run numbers restart at 1 for each invocation. A failed step stops the command with a nonzero exit code and keeps previously completed rows. The runner uses `results/.running` to prevent overlapping resets. If a process is forcibly terminated, remove this empty directory after confirming the runner has stopped.
 
+## Crash recovery
+
+```sh
+npm run harness -- --scenario crash-recovery --runs 3
+```
+
+`src/scenarios/crash-recovery.ts` (#52, story #19) runs `services/consumer/src/main.ts` as its own process on a temporary database file. It publishes 10 events, kills the consumer with SIGKILL as soon as they are written, publishes 10 more, restarts the consumer on the same file, and waits up to 15 s for it to catch up. Then it compares the view's seq and CID pairs with what `runPublish` returned. The kill can land while commits are still being applied, so only the per-commit transaction keeps the view and checkpoint in step. A run reports `missing`, `duplicates`, and `extra` (all must be 0, or the table says `mismatch`), `atKill` (events in the view right after the kill), and `timingsMs.restart`. It has no verdict and does not use the witness, so `--config` changes nothing. `runCrashRecovery(env, { stream, seed })` runs the same steps on any stream; `e2e/consumer-recovery.spec.ts` uses it with a fresh one.
+
 ## Scenario suite
 
 ```sh

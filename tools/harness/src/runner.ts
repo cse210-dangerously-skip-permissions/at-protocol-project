@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Verdict } from "@trustlab/contracts";
 import { runPublish } from "@trustlab/publisher";
+import { crashRecovery } from "./scenarios/crash-recovery.js";
 import { suite } from "./scenarios/index.js";
 
 const configs = ["A0", "A1", "S0", "S1"] as const;
@@ -32,6 +33,8 @@ export interface Scenario {
   name: string;
   /** The verdict ADR-007 predicts in each configuration, for scenarios that audit. */
   expected?: Partial<Record<RunContext["config"], ExpectedVerdict>>;
+  /** The `counts` a passing run reports, for scenarios that measure instead of audit. */
+  expectedCounts?: Record<string, number>;
   /**
    * Why the scenario cannot run in `config` here, or `undefined` when it can.
    * Checked before the stack is reset.
@@ -78,12 +81,13 @@ const scenarios: Scenario[] = [
       };
     },
   },
+  crashRecovery,
   ...suite,
 ];
 
 /**
- * Every scenario the runner knows, smoke first, then the suite in ADR-007's
- * order.
+ * Every scenario the runner knows: smoke, crash recovery, then the suite in
+ * ADR-007's order.
  *
  * @returns The scenarios.
  */

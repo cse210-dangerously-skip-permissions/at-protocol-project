@@ -19,6 +19,10 @@ export interface SuiteRow {
   run?: number;
   expected?: ExpectedVerdict;
   actual?: Verdict;
+  /** The counts a passing run reports, for scenarios that measure instead of audit. */
+  expectedCounts?: Record<string, number>;
+  /** The counts the run reported. */
+  counts?: Record<string, number>;
   status: SuiteStatus;
   /** Why the cell was skipped. */
   skipped?: string;
@@ -81,12 +85,16 @@ export async function runSuite(
 ): Promise<SuiteRow[]> {
   const rows: SuiteRow[] = [];
   for (const scenario of names) {
-    const predictions = listScenarios().find(
-      (entry) => entry.name === scenario,
-    )?.expected;
+    const known = listScenarios().find((entry) => entry.name === scenario);
+    const expectedCounts = known?.expectedCounts;
     for (const config of configs) {
-      const expected = predictions?.[config];
-      const cell = { scenario, config, ...(expected ? { expected } : {}) };
+      const expected = known?.expected?.[config];
+      const cell = {
+        scenario,
+        config,
+        ...(expected ? { expected } : {}),
+        ...(expectedCounts ? { expectedCounts } : {}),
+      };
       let results;
       try {
         results = await runScenario(scenario, { config, runs });
@@ -96,12 +104,15 @@ export async function runSuite(
         continue;
       }
       for (const result of results) {
-        const actual = result.outcome.verdict;
+        const { verdict: actual, counts } = result.outcome;
         rows.push({
           ...cell,
           run: result.run,
           ...(actual ? { actual } : {}),
-          status: compare(expected, actual),
+          ...(counts ? { counts } : {}),
+          status: expectedCounts
+            ? compareCounts(expectedCounts, counts)
+            : compare(expected, actual),
         });
       }
     }
@@ -129,6 +140,24 @@ function compare(
 }
 
 /**
+ * Compare a run's counts with the ones a passing run reports.
+ *
+ * @param expected - The counts to match.
+ * @param actual - The counts the run reported, if any.
+ * @returns `match` if every expected count is equal.
+ */
+function compareCounts(
+  expected: Record<string, number>,
+  actual: Record<string, number> | undefined,
+): SuiteStatus {
+  return Object.entries(expected).every(
+    ([key, value]) => actual?.[key] === value,
+  )
+    ? "match"
+    : "mismatch";
+}
+
+/**
  * Format the suite's rows as a table of expected against actual verdicts,
  * with a summary line.
  *
@@ -138,13 +167,23 @@ function compare(
 export function formatSuite(rows: readonly SuiteRow[]): string {
   const verdict = (v: ExpectedVerdict | undefined) =>
     v === undefined ? "-" : `${v.verdict} (${v.reason})`;
+  // Only the counts a scenario expects, so the table stays narrow.
+  const counts = (keys: object, values: Record<string, number> | undefined) =>
+    Object.keys(keys)
+      .map((key) => `${key}=${values?.[key] ?? "-"}`)
+      .join(" ");
   const header = ["scenario", "config", "run", "expected", "actual", "result"];
   const body = rows.map((row) => [
     row.scenario,
     row.config,
     row.run === undefined ? "-" : String(row.run),
-    verdict(row.expected),
-    row.skipped ?? verdict(row.actual),
+    row.expectedCounts
+      ? counts(row.expectedCounts, row.expectedCounts)
+      : verdict(row.expected),
+    row.skipped ??
+      (row.expectedCounts
+        ? counts(row.expectedCounts, row.counts)
+        : verdict(row.actual)),
     row.status,
   ]);
   const widths = header.map((title, column) =>
