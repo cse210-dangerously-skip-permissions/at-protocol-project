@@ -9,9 +9,14 @@ import {
 import {
   HEAD_NSID,
   headRkey,
+  isSignedHeadCheckpoint,
   parseHeadRecord,
+  parseSignedHeadProof,
+  type SignedHead,
+  signedHeadCid,
   type WitnessCheckpoint,
 } from "@trustlab/contracts";
+import { verifySignedHead } from "./signed-head.js";
 
 /** The result of checking a witness checkpoint: valid, or the first problem found. */
 export type CheckpointCheck =
@@ -31,6 +36,15 @@ export type CheckpointCheck =
  * - that commit is for `did`, has revision `rev`, and is signed by `signingKey`;
  * - the commit's MST maps `dev.trustlab.head/head-<stream>` to `headCid`;
  * - the head record in the CAR has the checkpoint's `stream`, `seq`, and `eventCid`.
+ *
+ * An S1 checkpoint (`isSignedHeadCheckpoint`: its `did` is a `did:key`) has an
+ * S0 signed head as its proof instead (#85). It is valid only if all of these hold:
+ *
+ * - `signingKey` is `did`: an S0 publisher is its key, so no other key counts;
+ * - `proofCar` decodes to a signed head with the checkpoint's `stream`, `seq`,
+ *   and `eventCid`;
+ * - `headCid` and `commitCid` are `signedHeadCid` of that head, and `rev` is its seq;
+ * - `signingKey` signed that head.
  *
  * The proof is checked against `signingKey`, the key the witness stored. Trusting
  * that key is the caller's decision: ADR-003 rule 3 checks against the publisher's
@@ -80,6 +94,7 @@ export async function verifyCheckpoint(
  * @throws Error from `@atproto/repo` for a bad signature, wrong DID, or bad block.
  */
 async function findProblem(cp: WitnessCheckpoint): Promise<string | null> {
+  if (isSignedHeadCheckpoint(cp)) return findSignedHeadProblem(cp);
   const bytes = Buffer.from(cp.proofCar, "base64");
   // Checks each block against its CID, so a flipped byte fails here.
   const car = await readCarWithRoot(bytes);
@@ -118,6 +133,47 @@ async function findProblem(cp: WitnessCheckpoint): Promise<string | null> {
   }
   if (head.eventCid !== cp.eventCid) {
     return `the head record points at ${head.eventCid}, not ${cp.eventCid}`;
+  }
+  return null;
+}
+
+/**
+ * The checks of an S1 checkpoint, in order. See `checkCheckpoint`.
+ *
+ * @param cp - A checkpoint whose `did` is a `did:key`.
+ * @returns The problem, or `null` if every check passes.
+ */
+async function findSignedHeadProblem(
+  cp: WitnessCheckpoint,
+): Promise<string | null> {
+  if (cp.signingKey !== cp.did) {
+    return `an S0 head of ${cp.did} must be checked with that key, not ${cp.signingKey}`;
+  }
+  let signed: SignedHead;
+  try {
+    signed = parseSignedHeadProof(cp.proofCar);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const { head } = signed;
+  if (head.stream !== cp.stream) {
+    return `the signed head is for stream ${head.stream}, not ${cp.stream}`;
+  }
+  if (head.seq !== cp.seq) {
+    return `the signed head has seq ${head.seq}, not ${cp.seq}`;
+  }
+  if (head.eventCid !== cp.eventCid) {
+    return `the signed head points at ${head.eventCid}, not ${cp.eventCid}`;
+  }
+  const cid = await signedHeadCid(head);
+  if (cp.headCid !== cid || cp.commitCid !== cid) {
+    return `the signed head's CID is ${cid}, not ${cp.headCid} and ${cp.commitCid}`;
+  }
+  if (cp.rev !== String(head.seq)) {
+    return `an S0 head's rev is its seq ${head.seq}, not ${cp.rev}`;
+  }
+  if (!(await verifySignedHead(cp.signingKey, signed))) {
+    return `the head is not signed by ${cp.signingKey}`;
   }
   return null;
 }
