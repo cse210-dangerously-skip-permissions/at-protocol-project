@@ -183,16 +183,27 @@ async function openLab(env: LocalEnv, withWitness: boolean): Promise<OpenLab> {
 
   /**
    * Wait until the running witness holds the head at `seq` with `eventCid`,
-   * so the audit sees the same checkpoints in every run.
+   * so the audit sees the same checkpoints in every run. With `rev`, only a
+   * checkpoint from that commit counts: a truncation can write a head the
+   * witness already holds from an earlier commit.
    */
-  async function witnessed(seq: number, eventCid: string): Promise<void> {
+  async function witnessed(
+    seq: number,
+    eventCid: string,
+    rev?: string,
+  ): Promise<void> {
     if (witness === undefined) return;
     const { store } = witness;
     const deadline = Date.now() + WITNESS_TIMEOUT_MS;
     while (
       !store
         .list(env.PUBLISHER_DID, stream)
-        .some((cp) => cp.seq === seq && cp.eventCid === eventCid)
+        .some(
+          (cp) =>
+            cp.seq === seq &&
+            cp.eventCid === eventCid &&
+            (rev === undefined || cp.rev === rev),
+        )
     ) {
       if (Date.now() > deadline) {
         throw new Error(
@@ -207,7 +218,7 @@ async function openLab(env: LocalEnv, withWitness: boolean): Promise<OpenLab> {
   async function tamper(args: TamperArgs): Promise<Tampered> {
     const result = await runTamper(args, { session });
     if (result.head !== undefined) {
-      await witnessed(result.head.seq, result.head.eventCid);
+      await witnessed(result.head.seq, result.head.eventCid, result.rev);
     }
     return result;
   }
