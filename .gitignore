@@ -5,6 +5,10 @@ coverage/
 .env.local
 infra/.env
 test-results/
-/results/
+# Harness output. Only the exported results run (#97) is kept.
+/results/*
+!/results/results.csv
+!/results/results.json
+!/results/superseded.json
 consumer.db*
 witness.db*
