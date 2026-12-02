@@ -101,7 +101,7 @@ test("rejects invalid requests before reset and releases the lock after failure"
   ).resolves.toHaveLength(1);
 });
 
-test("lists smoke and then the suite", () => {
+test("lists smoke, then the suite, then the checks with no verdict", () => {
   expect(listScenarios().map((scenario) => scenario.name)).toEqual([
     "smoke",
     "interior-edit",
@@ -110,6 +110,7 @@ test("lists smoke and then the suite", () => {
     "rewrite-before-witness",
     "signed-withdrawal",
     "pds-unreachable",
+    "publish-during-rebuild",
   ]);
 });
 

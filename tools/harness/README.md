@@ -44,6 +44,22 @@ Except in `rewrite-before-witness`, the witness starts before the first publish.
 
 Each scenario also has ADR-007's S0 and S1 predictions, and `src/scenarios/scenarios.test.ts` checks all four columns against the ADR. Until the baseline has a source adapter (#84) and a witness source (#85), S0 and S1 cells are reported as skipped. The rows record `recovery` (snapshot fetch and rebuild) and the `verifyCheckpoints` keys from `src/metrics.ts`.
 
+## Publish during rebuild
+
+```sh
+npm run harness -- --scenario publish-during-rebuild
+```
+
+`src/scenarios/publish-during-rebuild.ts` checks the consumer's cutover from a rebuild to the live feed (#71, #72). It is not part of `--scenario all`: it audits nothing and has no predicted verdict, so the table shows it as `unpredicted`.
+
+One run is ten rounds, each on its own stream. A publisher writes the seeded workload without pausing. Once a few events exist, a fresh consumer starts (an empty in-memory view, so it rebuilds from a snapshot), and the publisher keeps going until a few more are written after the consumer is live. Then the consumer's view is compared with what was published:
+
+- `missing`: a published event the view lacks, or holds under another CID.
+- `extra`: an event in the view that was never published.
+- `duplicates`: an event that more than one applied commit carried. The view is keyed by seq, so it cannot hold an event twice; this counts a commit applied twice.
+
+Any of these above zero fails the run with exit 1 and names the round. All ten rounds still run first, because a race that shows up once in ten counts. A passing row records `rounds`, `published`, and the three zeros, plus `cutoverMedian` and `cutoverMax`: how long a consumer took from start to live. It runs in A0 or A1 only.
+
 ## Baseline server (S0)
 
 `src/baseline/` is the signed HTTP server the AT setup is compared against (#83). It stores the same event records with the same seq and `prevEventCid` rules as the AT publisher (ADR-004), and computes each CID with the publisher's `recordCid`, so the same seeded workload gives the same CIDs on both. What differs is the proof: the server signs each head with a secp256k1 key, where on AT the PDS signs the repo commit. ADR-007 says what counts as equivalent.

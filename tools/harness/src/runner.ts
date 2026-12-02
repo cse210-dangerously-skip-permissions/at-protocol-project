@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { Verdict } from "@trustlab/contracts";
 import { runPublish } from "@trustlab/publisher";
 import { suite } from "./scenarios/index.js";
+import { publishDuringRebuild } from "./scenarios/publish-during-rebuild.js";
 
 const configs = ["A0", "A1", "S0", "S1"] as const;
 
@@ -79,11 +80,12 @@ const scenarios: Scenario[] = [
     },
   },
   ...suite,
+  publishDuringRebuild,
 ];
 
 /**
- * Every scenario the runner knows, smoke first, then the suite in ADR-007's
- * order.
+ * Every scenario the runner knows: smoke, the suite in ADR-007's order, then
+ * the checks that return no verdict.
  *
  * @returns The scenarios.
  */
