@@ -99,7 +99,7 @@ test("saves verified events from the allowlisted publisher and drops other DIDs"
       .latestVerdicts()
       .find((row) => row.did === session.did && row.stream === stream)?.verdict;
   await vi.waitFor(() => expect(latest()?.verdict).toBe("accept"));
-  await tamperEdit(session, stream, 2);
+  const tampered = await tamperEdit(session, stream, 2);
   await vi.waitFor(
     () =>
       expect(latest()).toEqual({
@@ -110,6 +110,18 @@ test("saves verified events from the allowlisted publisher and drops other DIDs"
     { timeout: 10_000 },
   );
   expect(store.getEvents(session.did, stream)[1]?.cid).toBe(published[1]?.cid);
+  // The edit leaves one flag holding both CIDs (#67).
+  const flagsFor = (rkey: string) =>
+    store.getFlags(session.did).filter((f) => f.rkey === rkey);
+  expect(flagsFor(eventRkey(stream, 2))).toMatchObject([
+    {
+      op: "update",
+      seq: 2,
+      oldCid: published[1]?.cid,
+      newCid: tampered.events[0]?.cid,
+    },
+  ]);
+  expect(tampered.events[0]?.cid).not.toBe(published[1]?.cid);
 
   // A real signed delete is verified and logged. Real publishers never delete
   // events; this throwaway stream exists only for this check.
@@ -130,6 +142,13 @@ test("saves verified events from the allowlisted publisher and drops other DIDs"
     { timeout: 10_000 },
   );
   log.mockRestore();
+  await vi.waitFor(
+    () =>
+      expect(flagsFor(rkey)).toMatchObject([
+        { op: "delete", oldCid: published[2]?.cid, newCid: null },
+      ]),
+    { timeout: 10_000 },
+  );
 
   // Leave the witness repo clean for the real witness service.
   await witness.com.atproto.repo.deleteRecord({

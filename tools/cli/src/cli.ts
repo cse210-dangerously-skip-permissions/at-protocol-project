@@ -1,6 +1,11 @@
 import { parseArgs } from "node:util";
 import { formatAudit } from "./audit.js";
-import { readLatestVerdicts, DEFAULT_DB } from "@trustlab/consumer";
+import {
+  DEFAULT_DB,
+  freshnessMs,
+  freshVerdict,
+  readLatestVerdicts,
+} from "@trustlab/consumer";
 import { isConfig, runScenario } from "@trustlab/harness";
 import { runPublisherCli } from "@trustlab/publisher";
 
@@ -189,10 +194,20 @@ async function demo(argv: readonly string[], io: CliIo): Promise<number> {
   }
 }
 
-/** Print the latest persisted verdicts from the selected consumer database. */
+/**
+ * Print the latest persisted verdicts from the selected consumer database.
+ * A verdict whose last PDS check is older than `FRESHNESS_MS` prints as
+ * `unknown`/`stale` (`freshVerdict`).
+ *
+ * @param argv - The arguments after `audit`.
+ * @param io - Where output goes.
+ * @returns The exit code.
+ */
 async function audit(argv: readonly string[], io: CliIo): Promise<number> {
   let db: string;
+  let maxAgeMs: number;
   try {
+    maxAgeMs = freshnessMs(process.env.FRESHNESS_MS);
     const { values } = parseArgs({
       args: [...argv],
       options: {
@@ -201,7 +216,9 @@ async function audit(argv: readonly string[], io: CliIo): Promise<number> {
       },
     });
     if (values.help) {
-      io.log("Usage: trustlab audit [--db <path>]");
+      io.log(
+        "Usage: trustlab audit [--db <path>]\n\nA verdict not checked against the PDS within FRESHNESS_MS (default 30000) prints as unknown/stale.",
+      );
       return 0;
     }
     db = values.db;
@@ -210,7 +227,12 @@ async function audit(argv: readonly string[], io: CliIo): Promise<number> {
     return 2;
   }
   try {
-    io.log(formatAudit(readLatestVerdicts(db)).trimEnd());
+    const now = new Date();
+    const rows = readLatestVerdicts(db).map((row) => ({
+      ...row,
+      verdict: freshVerdict(row.verdict, row.verifiedAsOf, now, maxAgeMs),
+    }));
+    io.log(formatAudit(rows).trimEnd());
     return 0;
   } catch (error) {
     io.error(String(error));
