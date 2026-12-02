@@ -121,8 +121,10 @@ test("diffView matches on seq and CID", () => {
   ).toEqual({ missing: 2, duplicates: 1, extra: 1 });
 });
 
-test("SIGKILLs the consumer after 10, publishes 10 more, and restarts on the same file", async () => {
+test("SIGKILLs the consumer once it stores an event, publishes 10 more, and restarts on the same file", async () => {
   fakes.getEvents
+    .mockReturnValueOnce([]) // nothing stored yet: no kill
+    .mockReturnValueOnce(events(1, 4)) // the first events are in: kill
     .mockReturnValueOnce(events(1, 4)) // right after the kill
     .mockReturnValueOnce(events(1, 4)) // still catching up
     .mockReturnValue(events(1, 20));
@@ -153,6 +155,15 @@ test("a view that never catches up is reported as missing events", async () => {
   fakes.getEvents.mockReturnValue(events(1, 10));
   const result = await runCrashRecovery(env, { stream: "releases", seed: 1 });
   expect(result).toMatchObject({ missing: 10, duplicates: 0, extra: 0 });
+});
+
+test("a consumer that stores nothing to kill mid-stream stops the run", async () => {
+  fakes.getEvents.mockReturnValue([]);
+  await expect(
+    runCrashRecovery(env, { stream: "releases", seed: 1 }),
+  ).rejects.toThrow("could not be killed mid-stream");
+  // The finally block still stops it.
+  expect(signals).toEqual(["SIGKILL"]);
 });
 
 test("a consumer that exits before it starts consuming stops the run", async () => {

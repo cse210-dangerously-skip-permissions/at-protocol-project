@@ -19,9 +19,13 @@ import { WORKLOAD } from "./lab.js";
 const BATCH = 10;
 /** How long the consumer's firehose gets to connect after it says it started. */
 const CONNECT_WAIT_MS = 1000;
+/** How long the first consumer gets to store its first live event. */
+const FIRST_EVENT_TIMEOUT_MS = 15_000;
 /** How long the restarted consumer gets to catch up before the view is compared. */
 const CATCH_UP_TIMEOUT_MS = 15_000;
 const POLL_MS = 100;
+/** Events arrive about every 20 ms, so the kill polls faster to land inside the batch. */
+const KILL_POLL_MS = 5;
 
 const CONSUMER_MAIN = fileURLToPath(
   new URL("../../../../services/consumer/src/main.ts", import.meta.url),
@@ -77,15 +81,18 @@ export interface CrashRecoveryResult extends ViewDiff {
  * restart it on the same file, and compare its view with what the publisher
  * returned.
  *
- * The kill comes as soon as the first batch is written, so it can land while
- * the consumer is still applying those commits. SIGKILL skips the shutdown
- * path, so only the per-commit transaction keeps the view and the checkpoint
- * in step.
+ * The kill comes as soon as the view holds one event, while the first batch
+ * is still being written, so it lands mid-stream: the consumer has a
+ * checkpoint, more commits are on their way, and the restart must resume
+ * from the cursor. SIGKILL skips the shutdown path, so only the per-commit
+ * transaction keeps the view and the checkpoint in step.
  *
  * @param env - The variables from `.env.local`.
  * @param opts - The stream to publish to and the workload seed.
  * @returns The counts. A view that never catches up is reported as missing
  *   events, not thrown.
+ * @throws If the first consumer stores no event within
+ *   `FIRST_EVENT_TIMEOUT_MS`, so there was nothing to kill mid-stream.
  */
 export async function runCrashRecovery(
   env: LocalEnv,
@@ -103,13 +110,28 @@ export async function runCrashRecovery(
     }
   };
   const publish = () => runPublish({ ...opts, count: BATCH }, { session });
+  /** Wait for the first stored event, SIGKILL the consumer, and count the view. */
+  const killMidStream = async (consumer: RunningConsumer): Promise<number> => {
+    const deadline = Date.now() + FIRST_EVENT_TIMEOUT_MS;
+    while (readView().length === 0) {
+      if (Date.now() > deadline || !consumer.running()) {
+        throw new Error(
+          `the consumer stored no event within ${FIRST_EVENT_TIMEOUT_MS} ms, so it could not be killed mid-stream`,
+        );
+      }
+      await sleep(KILL_POLL_MS);
+    }
+    await consumer.stop("SIGKILL");
+    return readView().length;
+  };
 
   let consumer: RunningConsumer | undefined;
   try {
     consumer = await startConsumerProcess(db);
-    const published = await publish();
-    await consumer.stop("SIGKILL");
-    const atKill = readView().length;
+    const [published, atKill] = await Promise.all([
+      publish(),
+      killMidStream(consumer),
+    ]);
 
     published.push(...(await publish()));
     const restart = performance.now();
