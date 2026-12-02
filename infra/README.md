@@ -21,20 +21,22 @@ The PLC directory also uses a Postgres container that is not published on any po
 
 - Docker with Compose: Docker Desktop on macOS or Windows, or Docker Engine with the Compose plugin on Linux
 - Node.js 22.19 or newer, as for the rest of the repo
-- Ports 2582 and 2583 free (and 2584–2585 while `npm run fault -- proxy consumer` runs)
+- Ports 2582, 2583 and 2590 free (and 2584–2585 while `npm run fault -- proxy consumer` runs)
 
 ### Commands
 
 Run these from the repo root.
 
-| Command               | What it does                                                                            |
-| --------------------- | --------------------------------------------------------------------------------------- |
-| `npm run stack:up`    | Starts the network, waits until it is healthy, then runs `stack:check` and `stack:seed` |
-| `npm run stack:check` | Checks the running network end to end (below)                                           |
-| `npm run stack:seed`  | Makes sure the seed accounts exist and writes `.env.local` (below)                      |
-| `npm run stack:down`  | Stops the network and keeps its data                                                    |
-| `npm run stack:reset` | Stops the network and deletes its data, for a clean start                               |
-| `npm run stack:logs`  | Follows the containers' logs                                                            |
+| Command               | What it does                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------- |
+| `npm run stack:up`    | Checks and seeds the network, then starts the witness and consumer and waits for both |
+| `npm run stack:check` | Checks the running network end to end (below)                                         |
+| `npm run stack:seed`  | Makes sure the seed accounts exist and writes `.env.local` (below)                    |
+| `npm run stack:down`  | Stops the network and keeps its data                                                  |
+| `npm run stack:reset` | Stops the network and deletes its data, for a clean start                             |
+| `npm run stack:logs`  | Follows the containers' logs                                                          |
+
+`npx trustlab stack up` runs the same startup sequence. The witness serves checkpoints at `http://127.0.0.1:2590/checkpoints`. Its probe queries the checkpoint store, and the consumer probe checks for an established PDS connection.
 
 The first `stack:up` downloads the images and builds the PLC server, which takes a few minutes. Later starts take seconds.
 
@@ -84,7 +86,7 @@ The unit tests need no Docker. `stack:check` tests the parts they can't: the con
 | Docker or the computer restarts               | Kept                     | Kept              |
 | `npm run stack:reset`                         | Deleted                  | Deleted           |
 
-Data lives in two Docker volumes, `trustlab_pds-data` and `trustlab_plc-db`. The containers don't restart on their own after Docker restarts, so run `npm run stack:up` again.
+Data lives in four Docker volumes: `pds-data`, `plc-db`, `consumer-data` and `witness-data`, prefixed by the Compose project name. The containers don't restart on their own after Docker restarts, so run `npm run stack:up` again.
 
 `stack:up` writes the PDS's secrets to `infra/.env` the first time, and git ignores that file. Keep it: existing accounts depend on those values. If you lose it, run `npm run stack:reset` and start again.
 
@@ -96,7 +98,7 @@ Data lives in two Docker volumes, `trustlab_pds-data` and `trustlab_plc-db`. The
 
 ### Cutting a service off from the PDS
 
-`npm run fault` cuts one service's connection to the PDS and restores it, while the PDS keeps running and keeps its data. The consumer runs on the host, so `docker network disconnect` can't reach it. Instead, a TCP proxy sits between the service and the PDS:
+`npm run fault` cuts one service's connection to the PDS and restores it, while the PDS keeps running and keeps its data. For this experiment, run a separate consumer on the host, so `docker network disconnect` can't reach it. Instead, a TCP proxy sits between the service and the PDS:
 
 ```sh
 npm run fault -- proxy consumer                      # runs until Ctrl+C

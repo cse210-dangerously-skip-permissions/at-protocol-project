@@ -17,3 +17,10 @@ export {
   type WitnessApiOptions,
   witnessPort,
 } from "./api.js";
+export {
+  DEFAULT_POLL_MS,
+  type HttpWitnessOptions,
+  type RunningHttpWitness,
+  signedHeadCheckpoint,
+  startHttpWitness,
+} from "./sources/http.js";

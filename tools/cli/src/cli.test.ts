@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,6 +7,11 @@ import { ConsumerStore } from "@trustlab/consumer";
 import { runScenario } from "@trustlab/harness";
 import { expect, test, vi } from "vitest";
 import { main } from "./cli.js";
+
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  spawnSync: vi.fn(),
+}));
 
 vi.mock("@trustlab/harness", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@trustlab/harness")>()),
@@ -67,8 +73,34 @@ test("each subcommand has --help", async () => {
   }
 });
 
+test("stack rejects invalid arguments before running an action", async () => {
+  for (const args of [[], ["bogus"], ["reset", "extra"]]) {
+    expect((await run("stack", ...args)).code).toBe(2);
+  }
+  expect(spawnSync).not.toHaveBeenCalled();
+});
+
+test("stack delegates to the infrastructure script and propagates failures", async () => {
+  const result = {
+    pid: 1,
+    output: [],
+    stdout: Buffer.alloc(0),
+    stderr: Buffer.alloc(0),
+    signal: null,
+  };
+  for (const status of [0, 7, null]) {
+    vi.mocked(spawnSync).mockReturnValueOnce({ ...result, status });
+    expect((await run("stack", "up")).code).toBe(status ?? 1);
+    expect(spawnSync).toHaveBeenLastCalledWith(
+      process.execPath,
+      [expect.stringMatching(/stack\.mjs$/), "up"],
+      { stdio: "inherit" },
+    );
+  }
+});
+
 test("unimplemented subcommands say so", async () => {
-  for (const command of ["stack", "consume", "witness"]) {
+  for (const command of ["consume", "witness"]) {
     const { code, err } = await run(command);
     expect(code).toBe(1);
     expect(err).toBe(`${command}: not implemented`);
