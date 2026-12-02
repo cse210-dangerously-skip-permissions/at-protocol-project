@@ -368,6 +368,23 @@ export class ConsumerStore {
     return rows.map(toStoredEvent);
   }
 
+  /**
+   * Read the CID stored for one position of a stream.
+   *
+   * @param did - Publisher DID.
+   * @param stream - Stream name.
+   * @param seq - The event's seq.
+   * @returns The CID of the stored event, or `null` if there is none.
+   */
+  getEventCid(did: string, stream: string, seq: number): string | null {
+    const row = this.#db
+      .prepare(
+        "SELECT cid FROM events WHERE did = ? AND stream = ? AND seq = ?",
+      )
+      .get(did, stream, seq) as { cid: string } | undefined;
+    return row?.cid ?? null;
+  }
+
   /** List known streams, including streams whose last event was removed. */
   auditStreams(did?: string) {
     return this.#db
