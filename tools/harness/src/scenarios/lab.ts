@@ -14,13 +14,11 @@ import {
 } from "@trustlab/contracts";
 import {
   login,
-  type Published,
   type PublisherSession,
   runAmend,
   runPublish,
   runTamper,
   type TamperArgs,
-  type Tampered,
 } from "@trustlab/publisher";
 import { fetchSnapshot, planRebuild, SnapshotError } from "@trustlab/recovery";
 import {
@@ -29,6 +27,7 @@ import {
   startWitness,
 } from "@trustlab/witness";
 import { metricKeys, Metrics, pinnedVerifier } from "../metrics.js";
+import { openBaselineLab } from "./baseline-lab.js";
 import type {
   ExpectedVerdict,
   RunContext,
@@ -54,28 +53,49 @@ const FAULT_SCRIPT = fileURLToPath(
   new URL("../../../../infra/scripts/fault.mjs", import.meta.url),
 );
 
+/** An event a step wrote: its seq and CID, the same on AT and S0. */
+export interface LabEvent {
+  seq: number;
+  cid: string;
+}
+
+/** What a tamper step wrote. */
+export interface LabTampered {
+  /** The events written, lowest seq first, with their new CIDs. */
+  events: LabEvent[];
+  /** The head written, or `undefined` if the head was left alone. */
+  head?: { seq: number; eventCid: string };
+  /** The repo rev of the commit that carried the writes. S0 has none. */
+  rev?: string;
+}
+
 /**
- * The steps a suite scenario can take against the local stack. Every step
- * runs in every configuration; only `startWitness` behaves differently, so
- * the same failure happens at the same seq in A0 and A1 (ADR-007).
+ * The steps a suite scenario can take, on the local AT stack (A0, A1) or a
+ * signed HTTP server (S0, S1). Every step runs in every configuration; only
+ * `startWitness` behaves differently, so the same failure happens at the
+ * same seq in all four cells (ADR-007).
  */
 export interface Lab {
   /**
-   * In A1, start a witness and wait for it to connect. In A0, nothing.
-   * With `after`, the audit uses only checkpoints from later repo revs.
+   * In A1 and S1, start a witness and wait for it to connect. In A0 and S0,
+   * nothing. With `after`, the A1 audit uses only checkpoints from later
+   * repo revs; S1 needs no `after` (see `openBaselineLab`).
    */
   startWitness(options?: StartWitnessOptions): Promise<void>;
   /** Publish the next `count` workload events. A running witness must see the new head. */
-  publish(count: number): Promise<Published[]>;
+  publish(count: number): Promise<LabEvent[]>;
   /** Change the event at `seq` in place (#65). The head is not touched. */
-  edit(seq: number): Promise<Tampered>;
+  edit(seq: number): Promise<LabTampered>;
   /** Rewrite every event from `from` to the head, with valid links (#65). */
-  rewrite(from: number): Promise<Tampered>;
+  rewrite(from: number): Promise<LabTampered>;
   /** Delete the events after `to` and move the head back (#65). */
-  truncate(to: number): Promise<Tampered>;
+  truncate(to: number): Promise<LabTampered>;
   /** Append a signed withdrawal of the event at `seq`. */
-  withdraw(seq: number): Promise<Published>;
-  /** Cut the consumer off from the PDS with the fault tool (#56). */
+  withdraw(seq: number): Promise<LabEvent>;
+  /**
+   * Cut the consumer off from the PDS with the fault tool (#56). On S0,
+   * stop the signed HTTP server.
+   */
   cutPds(): Promise<void>;
 }
 
@@ -104,13 +124,12 @@ export interface LabScenarioDefinition {
 
 /**
  * Turn a suite scenario into a harness `Scenario`. Each run takes the
- * scenario's steps, then audits the stream as a fresh consumer: an empty
- * in-memory view rebuilt from a verified `getRepo` snapshot. In A1 the audit
- * gets the witness's checkpoints, checked against the key in the publisher's
- * DID document (ADR-003 rule 3); in A0 there is no witness to ask.
- *
- * S0 and S1 are skipped until the baseline has a source adapter (#84) and a
- * witness source (#85).
+ * scenario's steps, then audits the stream as a fresh consumer. On AT that
+ * is an empty in-memory view rebuilt from a verified `getRepo` snapshot; in
+ * A1 the audit gets the witness's checkpoints, checked against the key in
+ * the publisher's DID document (ADR-003 rule 3). S0 and S1 run the same
+ * steps on a fresh signed HTTP server (`openBaselineLab`). In A0 and S0
+ * there is no witness to ask.
  *
  * @param definition - The scenario's name, predictions, and steps.
  * @returns A scenario for the runner.
@@ -120,19 +139,18 @@ export function labScenario(definition: LabScenarioDefinition): Scenario {
     name: definition.name,
     expected: definition.expected,
     async unavailable(config) {
-      if (config === "S0") {
-        return "S0 needs the baseline source adapter (#84)";
-      }
-      if (config === "S1") {
-        return "S1 needs the baseline source adapter (#84) and witness source (#85)";
-      }
-      if (definition.needsFault && !(await exists(FAULT_SCRIPT))) {
+      // S0 has no PDS to cut off: the lab stops its own server instead.
+      const usesFault = config === "A0" || config === "A1";
+      if (usesFault && definition.needsFault && !(await exists(FAULT_SCRIPT))) {
         return `${definition.name} needs the fault tool (#56), and ${FAULT_SCRIPT} is missing`;
       }
       return undefined;
     },
     async run(ctx) {
-      const lab = await openLab(loadLocalEnv(), ctx.config === "A1");
+      const lab =
+        ctx.config === "S0" || ctx.config === "S1"
+          ? await openBaselineLab(WORKLOAD, ctx.config === "S1")
+          : await openLab(loadLocalEnv(), ctx.config === "A1");
       try {
         await definition.steps(lab);
         return await lab.audit();
@@ -159,10 +177,10 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /** A `Lab` that can also audit and clean up after itself. */
-interface OpenLab extends Lab {
+export interface OpenLab extends Lab {
   /** Audit the stream as a fresh consumer and return the run's outcome. */
   audit(): Promise<ScenarioOutcome>;
-  /** Stop the witness and the fault proxy, if they were started. */
+  /** Stop whatever the lab started: the witness, a fault proxy, a server. */
   close(): Promise<void>;
 }
 
@@ -204,7 +222,7 @@ async function openLab(env: LocalEnv, withWitness: boolean): Promise<OpenLab> {
   }
 
   /** Run a tamper tool and wait for the witness to see the head it wrote. */
-  async function tamper(args: TamperArgs): Promise<Tampered> {
+  async function tamper(args: TamperArgs): Promise<LabTampered> {
     const result = await runTamper(args, { session });
     if (result.head !== undefined) {
       await witnessed(result.head.seq, result.head.eventCid);

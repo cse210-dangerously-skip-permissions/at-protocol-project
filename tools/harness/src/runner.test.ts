@@ -1,5 +1,5 @@
 import { ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPublish } from "@trustlab/publisher";
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { listScenarios, runScenario, ScenarioSkippedError } from "./runner.js";
 
 vi.mock("node:child_process", { spy: true });
+vi.mock("node:fs/promises", { spy: true });
 vi.mock("@trustlab/publisher", () => ({ runPublish: vi.fn() }));
 
 /** Return a child that completes on the next event loop turn. */
@@ -114,9 +115,10 @@ test("lists smoke and then the suite", () => {
 });
 
 test("skips a scenario that cannot run in a configuration before resetting", async () => {
-  const run = runScenario("truncation", { runs: 1, config: "S1" });
+  vi.mocked(access).mockRejectedValueOnce(new Error("ENOENT"));
+  const run = runScenario("pds-unreachable", { runs: 1, config: "A1" });
   await expect(run).rejects.toBeInstanceOf(ScenarioSkippedError);
-  await expect(run).rejects.toThrow("#85");
+  await expect(run).rejects.toThrow("#56");
   expect(spawn).not.toHaveBeenCalled();
   // No lock was taken, so the next run can start.
   await expect(
