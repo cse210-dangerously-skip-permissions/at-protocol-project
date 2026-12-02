@@ -13,9 +13,15 @@ import type { Scenario, ScenarioOutcome } from "../runner.js";
 // snapshot, and drains what it held, so its view must end with every event
 // once. This is a correctness check, not an audit: it returns counts, no
 // verdict, and it fails the run if anything is missing or repeated.
+//
+// A round only counts if a write finished while the consumer was starting.
+// A start can fit between two writes, and such a round would pass without
+// ever meeting the race.
 
-/** How many fresh consumers one run starts. A race seen once in ten counts. */
+/** How many counted rounds one run needs. A race seen once in ten counts. */
 export const ROUNDS = 10;
+/** How many rounds a run may start to get `ROUNDS` that count. */
+const MAX_ATTEMPTS_PER_ROUND = 3;
 
 /** One event of a stream, by position and content. */
 export interface SeqCid {
@@ -29,34 +35,41 @@ export interface ViewDifference {
   missing: number;
   /** Events in the view that were never published. */
   extra: number;
-  /** Events that more than one applied commit carried. */
+  /** Events applied on top of a copy the consumer already had. */
   duplicates: number;
 }
 
 /**
  * Compare a consumer's final view with what the publisher wrote.
  *
- * The view is keyed by seq, so it cannot hold an event twice. A repeat shows
- * up in `applied`, the events of every commit the consumer applied after its
- * rebuild: the same seq and CID there twice means a commit was applied twice.
+ * The view is keyed by seq, so it cannot show an event twice. A repeat is
+ * found in what the consumer applied after its rebuild instead: an event a
+ * commit carried although the snapshot already held it, or one that two
+ * applied commits carried.
  *
  * @param published - Every event the publisher wrote, in order.
  * @param view - The consumer's view of the stream at the end.
  * @param applied - The events of each commit the consumer applied, in order.
+ * @param snapshot - The stream's events in the last snapshot the consumer
+ *   rebuilt from.
  * @returns The counts of missing, extra, and repeated events.
  */
 export function compareView(
   published: readonly SeqCid[],
   view: readonly SeqCid[],
   applied: readonly SeqCid[],
+  snapshot: readonly SeqCid[],
 ): ViewDifference {
   const key = (event: SeqCid) => `${event.seq}:${event.cid}`;
   const publishedKeys = new Set(published.map(key));
   const viewKeys = new Set(view.map(key));
+  const snapshotKeys = new Set(snapshot.map(key));
+  const appliedKeys = new Set(applied.map(key));
+  const replayed = [...appliedKeys].filter((k) => snapshotKeys.has(k)).length;
   return {
     missing: published.filter((event) => !viewKeys.has(key(event))).length,
     extra: view.filter((event) => !publishedKeys.has(key(event))).length,
-    duplicates: applied.length - new Set(applied.map(key)).size,
+    duplicates: applied.length - appliedKeys.size + replayed,
   };
 }
 
@@ -67,6 +80,14 @@ export interface RoundConsumer {
   stop(): Promise<void>;
 }
 
+/** What a round is told about the consumer it started. */
+export interface ConsumerHooks {
+  /** Each of the stream's events in every commit the consumer applies. */
+  onApplied(event: SeqCid): void;
+  /** The stream's events in the view right after a rebuild from a snapshot. */
+  onSnapshot(events: SeqCid[]): void;
+}
+
 /** What a round needs from the stack. Tests replace these. */
 export interface RoundDeps {
   /** Publish the next event of a stream. */
@@ -75,12 +96,13 @@ export interface RoundDeps {
    * Start a fresh consumer and resolve once it is live.
    *
    * @param stream - The round's stream.
-   * @param onApplied - Called with each of that stream's events in every
-   *   commit the consumer applies.
+   * @param hooks - What to report while it starts and runs.
+   * @param signal - Aborted if the round gives up waiting for the start.
    */
   startConsumer(
     stream: string,
-    onApplied: (event: SeqCid) => void,
+    hooks: ConsumerHooks,
+    signal: AbortSignal,
   ): Promise<RoundConsumer>;
 }
 
@@ -90,8 +112,15 @@ export interface RoundLimits {
   before: number;
   /** Events published after the consumer is live, so both sides are covered. */
   after: number;
-  /** How long to wait for a stage before giving up. */
+  /** How long any one stage may take before the round fails. */
   timeoutMs: number;
+  /**
+   * Where in a write the consumer starts, from 0 (as the write begins) to 1
+   * (about when it ends). Random by default, so over the rounds a write
+   * lands at every point of the consumer's start, including the moment
+   * between its snapshot and its feed going live.
+   */
+  phase?: () => number;
 }
 
 const LIMITS: RoundLimits = { before: 5, after: 5, timeoutMs: 20_000 };
@@ -99,8 +128,38 @@ const LIMITS: RoundLimits = { before: 5, after: 5, timeoutMs: 20_000 };
 /** The result of one round. */
 export interface RoundResult extends ViewDifference {
   published: number;
+  /**
+   * Writes that finished while the consumer was starting. Zero means the
+   * start fit between two writes and the round did not meet the race.
+   */
+  duringCutover: number;
   /** How long the consumer took from start to live. */
   cutoverMs: number;
+}
+
+/**
+ * Wait for a promise, but not past a deadline. The timer is cleared either
+ * way, so it never keeps the process alive.
+ *
+ * @param promise - What to wait for.
+ * @param timeoutMs - The longest to wait.
+ * @returns The value, or `timedOut` if the deadline came first.
+ */
+async function within<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<{ value: T } | "timedOut"> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise.then((value) => ({ value })),
+      new Promise<"timedOut">((resolve) => {
+        timer = setTimeout(() => resolve("timedOut"), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -120,14 +179,17 @@ async function until(done: () => boolean, timeoutMs: number): Promise<boolean> {
 }
 
 /**
- * Run one round: publish without pausing, start a fresh consumer in the
- * middle, keep publishing, then compare its view with what was published.
+ * Run one round: publish without pausing, start a fresh consumer partway
+ * through a write, keep publishing, then compare its view with what was
+ * published.
  *
  * @param deps - The publisher and the consumer.
  * @param stream - A stream with no events yet.
  * @param limits - How much to publish on each side of the cutover.
- * @returns What was published and how the view differs from it.
- * @throws Error if the publisher fails or never gets going.
+ * @returns What was published, how many writes landed during the cutover,
+ *   and how the view differs from what was published.
+ * @throws Error if the publisher fails or stalls, or the consumer does not
+ *   start in time.
  */
 export async function runRound(
   deps: RoundDeps,
@@ -136,34 +198,99 @@ export async function runRound(
 ): Promise<RoundResult> {
   const published: SeqCid[] = [];
   const applied: SeqCid[] = [];
+  let snapshot: SeqCid[] = [];
   let publishing = true;
   let failure: unknown;
+  let onWriteStart: (() => void) | undefined;
   const publisher = (async () => {
-    while (publishing) published.push(await deps.publish(stream));
+    while (publishing) {
+      const write = deps.publish(stream);
+      onWriteStart?.();
+      published.push(await write);
+    }
   })().catch((error: unknown) => {
     failure = error ?? new Error("the publisher failed");
   });
-  const reached = (count: number) =>
-    until(
+  /**
+   * Wait for the publisher to reach a count, and fail if it does not.
+   *
+   * @param count - How many events must be published.
+   * @param stage - What the round is waiting for, for the error.
+   */
+  const reach = async (count: number, stage: string): Promise<void> => {
+    const reached = await until(
       () => failure !== undefined || published.length >= count,
       limits.timeoutMs,
     );
+    if (failure !== undefined) throw failure;
+    if (!reached) {
+      throw new Error(
+        `${stream}: the publisher stalled ${stage}, at ${published.length} of ${count} events`,
+      );
+    }
+  };
 
   let consumer: RoundConsumer | undefined;
   try {
-    const ready = await reached(limits.before);
-    if (failure !== undefined) throw failure;
-    if (!ready) {
-      throw new Error(`${stream}: the publisher wrote too little to start`);
-    }
-    const started = performance.now();
-    consumer = await deps.startConsumer(stream, (event) => {
-      applied.push(event);
+    const warmupStarted = performance.now();
+    await reach(limits.before, "before the consumer started");
+    const writeMs = (performance.now() - warmupStarted) / published.length;
+
+    // Start the consumer while a write is in flight, at a random point of
+    // it, so that write lands somewhere inside the consumer's start.
+    const writeBegan = new Promise<void>((resolve) => {
+      onWriteStart = () => {
+        onWriteStart = undefined;
+        resolve();
+      };
     });
-    const cutoverMs = performance.now() - started;
-    await reached(published.length + limits.after);
+    if ((await within(writeBegan, limits.timeoutMs)) === "timedOut") {
+      throw (
+        failure ??
+        new Error(
+          `${stream}: the publisher stalled before the consumer started`,
+        )
+      );
+    }
+
+    await sleep((limits.phase ?? Math.random)() * writeMs);
+
+    const publishedAtStart = published.length;
+    const startedAt = performance.now();
+    const giveUp = new AbortController();
+    const starting = deps.startConsumer(
+      stream,
+      {
+        onApplied: (event) => {
+          applied.push(event);
+        },
+        onSnapshot: (events) => {
+          snapshot = events;
+        },
+      },
+      giveUp.signal,
+    );
+    const start = await within(starting, limits.timeoutMs);
+    if (start === "timedOut") {
+      giveUp.abort();
+      // If it does come up later, do not leave it running.
+      void starting.then(
+        (late) => late.stop(),
+        () => undefined,
+      );
+      throw new Error(
+        `${stream}: the consumer did not start within ${limits.timeoutMs} ms`,
+      );
+    }
+    consumer = start.value;
+    const cutoverMs = performance.now() - startedAt;
+    const duringCutover = published.length - publishedAtStart;
+
+    await reach(published.length + limits.after, "after the consumer started");
     publishing = false;
-    await Promise.race([publisher, sleep(limits.timeoutMs)]);
+    if ((await within(publisher, limits.timeoutMs)) === "timedOut") {
+      throw new Error(`${stream}: the last write did not finish`);
+    }
     if (failure !== undefined) throw failure;
 
     // Give the last commits time to arrive. If they never do, the view is
@@ -175,55 +302,74 @@ export async function runRound(
     );
     return {
       published: published.length,
+      duringCutover,
       cutoverMs,
-      ...compareView(published, consumer.view(), applied),
+      ...compareView(published, consumer.view(), applied, snapshot),
     };
   } finally {
     publishing = false;
     // Let the write in flight finish, but do not wait on one that hangs.
-    await Promise.race([publisher, sleep(limits.timeoutMs)]);
+    await within(publisher, limits.timeoutMs);
     await consumer?.stop();
   }
 }
 
 /**
- * Run every round and fail if any view differs from what was published.
+ * Run rounds until enough of them met the race, and fail if any view
+ * differs from what was published.
+ *
+ * A round where no write finished during the consumer's start is checked
+ * like any other, but it does not count toward `rounds`, and another is run
+ * in its place.
  *
  * @param deps - The publisher and the consumer.
- * @param rounds - How many fresh consumers to start.
+ * @param rounds - How many counted rounds are needed.
  * @param limits - How much to publish on each side of each cutover.
- * @returns Totals over all rounds, and the median and slowest cutover.
+ * @returns Totals over all rounds, and the median and slowest cutover of the
+ *   counted ones.
  * @throws Error naming each round whose view was missing, repeating, or
- *   holding an event it should not.
+ *   holding an event it should not, or if too few rounds met the race.
  */
 export async function runRounds(
   deps: RoundDeps,
   rounds: number = ROUNDS,
   limits: RoundLimits = LIMITS,
 ): Promise<ScenarioOutcome> {
-  const results: RoundResult[] = [];
+  const counted: RoundResult[] = [];
   const failures: string[] = [];
-  for (let round = 1; round <= rounds; round += 1) {
-    const result = await runRound(deps, `pdr${round}`, limits);
-    results.push(result);
+  let published = 0;
+  let attempts = 0;
+  while (
+    counted.length < rounds &&
+    attempts < rounds * MAX_ATTEMPTS_PER_ROUND
+  ) {
+    attempts += 1;
+    const result = await runRound(deps, `pdr${attempts}`, limits);
+    published += result.published;
     if (result.missing + result.extra + result.duplicates > 0) {
       failures.push(
-        `round ${round}: published=${result.published} missing=${result.missing} extra=${result.extra} duplicates=${result.duplicates}`,
+        `round ${attempts}: published=${result.published} duringCutover=${result.duringCutover} missing=${result.missing} extra=${result.extra} duplicates=${result.duplicates}`,
       );
     }
+    if (result.duringCutover > 0) counted.push(result);
   }
   if (failures.length > 0) {
     throw new Error(
-      `publish-during-rebuild: ${failures.length} of ${rounds} rounds lost or repeated events\n${failures.join("\n")}`,
+      `publish-during-rebuild: ${failures.length} of ${attempts} rounds lost or repeated events\n${failures.join("\n")}`,
     );
   }
-  const total = (pick: (result: RoundResult) => number) =>
-    results.reduce((sum, result) => sum + pick(result), 0);
-  const cutovers = results.map((r) => r.cutoverMs).sort((a, b) => a - b);
+  if (counted.length < rounds) {
+    throw new Error(
+      `publish-during-rebuild: only ${counted.length} of ${attempts} rounds had a write finish during the cutover, and ${rounds} are needed`,
+    );
+  }
+  const cutovers = counted.map((r) => r.cutoverMs).sort((a, b) => a - b);
   return {
     counts: {
-      rounds,
-      published: total((r) => r.published),
+      rounds: counted.length,
+      skippedRounds: attempts - counted.length,
+      published,
+      duringCutover: counted.reduce((sum, r) => sum + r.duringCutover, 0),
       missing: 0,
       extra: 0,
       duplicates: 0,
@@ -254,7 +400,7 @@ async function stackDeps(): Promise<RoundDeps> {
       if (event === undefined) throw new Error(`${stream}: nothing published`);
       return { seq: event.seq, cid: event.cid };
     },
-    async startConsumer(stream, onApplied) {
+    async startConsumer(stream, hooks, signal) {
       // Fresh: an empty in-memory view and no checkpoint, so it rebuilds.
       const store = new ConsumerStore(":memory:");
       const view = () =>
@@ -266,10 +412,14 @@ async function stackDeps(): Promise<RoundDeps> {
           env,
           store,
           allow: allowlistFromEnv(env).allow,
+          signal,
+          // Right after a rebuild the view is exactly the snapshot: the
+          // commits held meanwhile are applied only after this returns.
+          onRebuild: () => hooks.onSnapshot(view()),
           onCommit: (commit) => {
             for (const event of commit.events) {
               if (event.stream === stream) {
-                onApplied({ seq: event.seq, cid: event.cid });
+                hooks.onApplied({ seq: event.seq, cid: event.cid });
               }
             }
           },
@@ -290,8 +440,9 @@ async function stackDeps(): Promise<RoundDeps> {
 }
 
 /**
- * The publisher writes while a fresh consumer rebuilds, ten times over, and
- * every view must end with 0 missing and 0 duplicates (#72).
+ * The publisher writes while a fresh consumer rebuilds, in ten rounds where
+ * a write lands during the consumer's start, and every view must end with 0
+ * missing and 0 duplicates (#72).
  */
 export const publishDuringRebuild: Scenario = {
   name: "publish-during-rebuild",

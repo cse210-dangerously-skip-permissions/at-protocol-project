@@ -9,6 +9,8 @@ const stack = vi.hoisted(() => ({
   publishCalls: [] as unknown[],
   consumerOptions: [] as {
     onCommit?: (commit: unknown) => void;
+    onRebuild?: (rebuilt: { did: string; rev: string }) => void;
+    signal?: AbortSignal;
     store: { path: string; closed: boolean };
     allow: (did: string) => boolean;
   }[],
@@ -63,6 +65,9 @@ vi.mock("@trustlab/consumer", () => ({
   startConsumer: async (options: (typeof stack.consumerOptions)[number]) => {
     stack.consumerOptions.push(options);
     if (stack.failStart) throw new Error("snapshot failed");
+    // Long enough for a write (1 ms) to land while the consumer starts.
+    await new Promise((resolve) => setTimeout(resolve, 8));
+    options.onRebuild?.({ did: "did:plc:publisher", rev: "rev" });
     if (stack.consumerOptions.length === 1) {
       for (const commit of stack.appliedOnStart) options.onCommit?.(commit);
     }
@@ -90,48 +95,53 @@ afterEach(() => {
 
 const ctx = { config: "A0", run: 1, runId: "run" } as const;
 
-test("runs ten rounds against fresh in-memory consumers and reports the totals", async () => {
+test("runs ten counted rounds against fresh in-memory consumers and reports the totals", async () => {
   const outcome = await publishDuringRebuild.run(ctx);
 
   const total = [...stack.streams.values()].reduce((n, l) => n + l.length, 0);
+  const starts = stack.consumerOptions.length;
   expect(outcome.counts).toEqual({
     rounds: 10,
+    skippedRounds: starts - 10,
     published: total,
+    duringCutover: expect.any(Number),
     missing: 0,
     extra: 0,
     duplicates: 0,
   });
+  expect(outcome.counts?.duringCutover).toBeGreaterThanOrEqual(10);
   expect([...stack.streams.keys()]).toEqual(
-    Array.from({ length: 10 }, (_unused, index) => `pdr${index + 1}`),
+    Array.from({ length: starts }, (_unused, index) => `pdr${index + 1}`),
   );
   // One seeded event at a time, continuing from the head.
   expect(stack.publishCalls[0]).toEqual({ stream: "pdr1", count: 1, seed: 1 });
-  // Each consumer is fresh, allowlists the publisher, and is stopped.
-  expect(stack.consumerOptions).toHaveLength(10);
+  // Each consumer is fresh, allowlists the publisher, can be told to give
+  // up, and is stopped.
   for (const options of stack.consumerOptions) {
     expect(options.store.path).toBe(":memory:");
     expect(options.store.closed).toBe(true);
     expect(options.allow("did:plc:publisher")).toBe(true);
+    expect(options.signal).toBeInstanceOf(AbortSignal);
   }
-  expect(stack.stopped).toBe(10);
+  expect(stack.stopped).toBe(starts);
 });
 
-test("counts an event the consumer applies twice, and ignores other streams", async () => {
+test("counts an event applied on top of the snapshot, and ignores other streams", async () => {
   const commit = (stream: string) => ({
     events: [{ stream, seq: 1, cid: "cid-1" }],
   });
+  // The fake snapshot holds everything published, so seq 1 is already there.
   stack.appliedOnStart = [
-    commit("pdr1"),
-    commit("unrelated"),
     commit("unrelated"),
     commit("pdr1"),
+    commit("unrelated"),
   ];
 
   await expect(publishDuringRebuild.run(ctx)).rejects.toThrow(
-    /1 of 10 rounds lost or repeated events\nround 1: published=\d+ missing=0 extra=0 duplicates=1/,
+    /1 of \d+ rounds lost or repeated events\nround 1: published=\d+ duringCutover=\d+ missing=0 extra=0 duplicates=1/,
   );
-  // The other nine rounds still ran.
-  expect(stack.consumerOptions).toHaveLength(10);
+  // The other rounds still ran.
+  expect(stack.consumerOptions.length).toBeGreaterThanOrEqual(10);
 });
 
 test("closes the store when the consumer cannot start", async () => {

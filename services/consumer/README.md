@@ -25,9 +25,13 @@ A rebuild and the live feed are joined so that an event published while the cons
 
 1. Hold every commit that arrives, instead of applying it. If the socket drops during the hold, the reconnect resumes after the last frame received, since the stored cursor does not move while nothing is applied.
 2. Wait for the library to connect, then rebuild the view from a verified `getRepo` snapshot (`@trustlab/recovery`).
-3. Check the snapshot overlaps the feed. The library does not say when its socket is open, so a snapshot could be taken before the feed is live, and a commit made in between would be lost. A held commit at or below the snapshot's rev proves the feed was already delivering. If commits are held but all are newer, another snapshot is taken. If none are held, `getLatestCommit` must agree the snapshot's rev is the newest, or another snapshot is taken. After five snapshots it goes live anyway and logs a warning.
+3. Check the snapshot overlaps the feed. The library does not say when its socket is open, so a snapshot could be taken before the feed is live, and a commit made in between would be lost. A held commit at or below the snapshot's rev proves the feed was already delivering. If commits are held but all are newer, another snapshot is taken. If none are held, `getLatestCommit` must agree the snapshot's rev is the newest, or another snapshot is taken. The wait before each further snapshot doubles, from 25 ms up to a second, because a feed can be slow to start (a cold connection, the first DID lookup). After eight snapshots it goes live anyway and logs a warning.
 4. In one step of the commit queue, pass the held commits through `drainBuffer`, apply what it returns, and stop holding.
 5. Audit the rebuilt repo, so verdicts do not wait for the next commit.
+
+Once live, a commit at or below the last snapshot's rev is skipped and logged as `skipped`. A snapshot can be ahead of the feed, so commits it already contains may still arrive afterwards, and applying one would put an older delete or head over the rebuilt view.
+
+`startConsumer` also takes `onRebuild`, called after each rebuild while the view is exactly the snapshot, and `signal`, which aborts a start that has not finished. The harness uses both (#72).
 
 A rebuild that fails after `FutureCursor` is tried again, with a delay that doubles up to 30 seconds, while commits stay held. So a failed rebuild is never followed by a commit that sets the cursor and makes the next start skip the rebuild. A failed startup rebuild is different: it fails `startConsumer`.
 

@@ -10,7 +10,11 @@ export {
   type RunningFirehose,
   startFirehose,
 } from "./firehose.js";
-export { rebuildFromSnapshot, startConsumer } from "./restart.js";
+export {
+  type ConsumerOptions,
+  rebuildFromSnapshot,
+  startConsumer,
+} from "./restart.js";
 export {
   DEFAULT_FRESHNESS_MS,
   freshnessMs,

@@ -57,6 +57,11 @@ export interface FirehoseOptions {
   latestRev?: (did: string) => Promise<string | null>;
   /** First delay before a failed rebuild is tried again. Default 1 s. */
   retryDelayMs?: number;
+  /**
+   * First wait before another snapshot when the feed has brought nothing
+   * although the PDS has newer commits. Doubles each round. Default 25 ms.
+   */
+  feedWaitMs?: number;
 }
 
 /** Rebuild a repo's view from a snapshot and say which repo and rev it is at. */
@@ -75,7 +80,13 @@ export interface RunningFirehose {
 }
 
 /** How many snapshots one cutover takes before it goes live regardless. */
-const MAX_CUTOVER_ROUNDS = 5;
+const MAX_CUTOVER_ROUNDS = 8;
+/**
+ * The first wait before another snapshot when the feed has brought nothing
+ * yet. It doubles each round, up to a second, so a feed that is slow to
+ * start (a cold connection, the first DID lookup) gets a few seconds in all.
+ */
+const FEED_WAIT_MS = 25;
 /** The longest wait between attempts at a failing rebuild. */
 const MAX_RETRY_DELAY_MS = 30_000;
 
@@ -107,11 +118,17 @@ const MAX_RETRY_DELAY_MS = 30_000;
  *    delivering by then, so everything newer is held too. If commits are
  *    held but all are newer, take another snapshot. If none are held, the
  *    repo is quiet only if the PDS's newest rev is the snapshot's; otherwise
- *    take another snapshot. After `MAX_CUTOVER_ROUNDS` it goes live anyway.
+ *    wait a little longer each time and take another snapshot. After
+ *    `MAX_CUTOVER_ROUNDS` it goes live anyway.
  * 4. In one step of the commit queue, pass the held commits through
  *    `drainBuffer`, apply what it returns, and stop holding. Nothing can be
  *    handled between the drain and going live.
  * 5. Audit the rebuilt repo.
+ *
+ * Once live, a commit at or below the last snapshot's rev is skipped: the
+ * snapshot already has it. Such a commit can still arrive when the cutover
+ * went live without confirming the overlap, and applying it would put an
+ * older delete or head over the rebuilt view.
  *
  * A rebuild that fails is tried again with a growing delay while commits
  * stay held, so a failed rebuild can never be followed by a commit that
@@ -124,6 +141,9 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
   const { env, store, allow, onCommit } = opts;
   let dropped = 0;
   let writes: CommitEvt[] = [];
+  // The rev each repo was last rebuilt at. A live commit at or below it is
+  // already in that snapshot.
+  const rebuiltAt = new Map<string, string>();
   // While a rebuild runs, commits are held here and not applied.
   let holding = false;
   let held: VerifiedCommit[] = [];
@@ -310,6 +330,15 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
       held.push(commit);
       return;
     }
+    const floor = rebuiltAt.get(did);
+    if (floor !== undefined && commit.rev <= floor) {
+      log(
+        "consumer",
+        `skipped  did=${did} seq=${seq} rev=${commit.rev} (already in the snapshot at ${floor})`,
+        console.log,
+      );
+      return;
+    }
     await applyCommit(commit);
   }
 
@@ -426,7 +455,7 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
       }
       failures = 0;
 
-      if (round < MAX_CUTOVER_ROUNDS && !(await overlapsFeed(rebuilt))) {
+      if (round < MAX_CUTOVER_ROUNDS && !(await overlapsFeed(rebuilt, round))) {
         round += 1;
         continue;
       }
@@ -450,13 +479,14 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
    * no commit can sit between the two.
    *
    * @param rebuilt - The repo and rev the view was just rebuilt at.
+   * @param round - Which snapshot of this cutover this is, from 1.
    * @returns `true` if a held commit is at or below the snapshot's rev, or
    *   nothing is held and the PDS confirms the snapshot's rev is its newest.
    */
-  async function overlapsFeed(rebuilt: {
-    did: string;
-    rev: string;
-  }): Promise<boolean> {
+  async function overlapsFeed(
+    rebuilt: { did: string; rev: string },
+    round: number,
+  ): Promise<boolean> {
     // Let commits the library has already handed over reach the hold.
     await queue;
     const mine = () => held.filter((commit) => commit.did === rebuilt.did);
@@ -472,8 +502,10 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
     if (mine().length > 0) return anchored();
     if (latest === null || latest <= rebuilt.rev) return true;
     // The PDS has a newer commit and the feed brought nothing: the feed is
-    // not live yet. Give it a moment before the next snapshot.
-    await pause(25);
+    // not live yet. Give it longer each round before the next snapshot.
+    await pause(
+      Math.min((opts.feedWaitMs ?? FEED_WAIT_MS) * 2 ** (round - 1), 1000),
+    );
     return false;
   }
 
@@ -488,6 +520,7 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
     rev: string;
   }): Promise<void> {
     const drained = queue.then(async () => {
+      rebuiltAt.set(rebuilt.did, rebuilt.rev);
       const buffered = held;
       holding = false;
       held = [];

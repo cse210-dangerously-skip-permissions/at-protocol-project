@@ -112,6 +112,7 @@ function options() {
     store,
     allow: (did: string) => did === DID,
     retryDelayMs: 5,
+    feedWaitMs: 1,
   };
 }
 
@@ -344,6 +345,53 @@ test("a rejected cursor during a running hold forgets the held position", async 
   expect(libOpts().runner!.getCursor()).toBeUndefined();
 });
 
+test("onRebuild runs after the snapshot is in the view and before held commits are", async () => {
+  const release = pendingSnapshot();
+  const seen: { rebuilt: unknown; view: string[] }[] = [];
+  const starting = startConsumer({
+    ...options(),
+    onRebuild: (rebuilt) => seen.push({ rebuilt, view: view() }),
+  });
+  await vi.waitFor(() => expect(lib.fetchSnapshot).toHaveBeenCalled());
+
+  await deliver(11, "rev-c", [{ seq: 3 }]);
+  await deliver(12, "rev-d", [{ seq: 4 }]);
+  release(snapshot(3, "rev-c"));
+  await starting;
+
+  // At the callback the view was exactly the snapshot: seq 4 was still held.
+  expect(seen).toEqual([
+    {
+      rebuilt: { did: DID, rev: "rev-c" },
+      view: ["1:cid-1", "2:cid-2", "3:cid-3"],
+    },
+  ]);
+  expect(view()).toHaveLength(4);
+});
+
+test("aborting a start that has not finished stops the feed and rejects", async () => {
+  lib.connects = false;
+  const abort = new AbortController();
+  const starting = startConsumer({ ...options(), signal: abort.signal });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+
+  // Never connected, so the cutover would wait for good.
+  abort.abort();
+
+  await expect(starting).rejects.toThrow("the consumer start was aborted");
+  expect(lib.destroyed).toBe(true);
+  expect(lib.fetchSnapshot).not.toHaveBeenCalled();
+});
+
+test("a start whose signal is already aborted never goes live", async () => {
+  lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-c"));
+
+  await expect(
+    startConsumer({ ...options(), signal: AbortSignal.abort() }),
+  ).rejects.toThrow("the consumer start was aborted");
+  expect(lib.destroyed).toBe(true);
+});
+
 test("a commit after the cutover is applied live", async () => {
   lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-c"));
   await startConsumer(options());
@@ -526,9 +574,65 @@ test("goes live after a bounded number of snapshots when the overlap is never sh
 
   await startConsumer(options());
 
-  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(5);
+  expect(lib.fetchSnapshot).toHaveBeenCalledTimes(8);
+  expect(console.warn).toHaveBeenCalledWith(
+    expect.stringContaining("could not confirm the feed overlaps"),
+  );
   await deliver(12, "rev-zz", [{ seq: 4 }]);
   expect(view()).toHaveLength(4);
+});
+
+test("once live, a commit the snapshot already has is skipped, not applied again", async () => {
+  lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-c"));
+  const applied: number[] = [];
+  await startConsumer({
+    ...options(),
+    onCommit: (commit) => applied.push(commit.cursor),
+  });
+
+  // The feed was slow: these arrive only now, although the snapshot at
+  // rev-c already reflects them, including the delete of seq 2 that the
+  // publisher later undid.
+  await deliver(10, "rev-a", [{ seq: 2, op: "delete" }]);
+  await deliver(11, "rev-b", [{ seq: 2 }]);
+  await deliver(12, "rev-c", [{ seq: 3 }]);
+  expect(applied).toEqual([]);
+  expect(store.auditEvents(DID, "releases").map((e) => e.seq)).toEqual([
+    1, 2, 3,
+  ]);
+  expect(store.getCheckpoint()).toEqual({
+    cursor: null,
+    revs: { [DID]: "rev-c" },
+  });
+
+  // The first commit past the snapshot is applied as usual.
+  await deliver(13, "rev-d", [{ seq: 4 }]);
+  expect(applied).toEqual([13]);
+  expect(view()).toHaveLength(4);
+  expect(store.getCheckpoint().cursor).toBe(13);
+});
+
+test("the skip follows the newest rebuild, and other repos are not affected", async () => {
+  const OTHER = "did:plc:other";
+  lib.fetchSnapshot.mockResolvedValue(snapshot(3, "rev-c"));
+  await startConsumer({ ...options(), allow: () => true });
+  const { runner, handleEvent } = libOpts();
+  const stored = event(1);
+
+  // Another repo's rev is unrelated to the snapshot's.
+  await runner!.trackEvent(OTHER, 20, async () => {
+    await handleEvent({
+      event: "create",
+      did: OTHER,
+      rev: "rev-a",
+      collection: EVENT_NSID,
+      rkey: stored.rkey,
+      cid: { toString: () => "other-1" },
+      record: stored.record,
+    } as unknown as Event);
+  });
+
+  expect(store.getEvents(OTHER, "releases")).toHaveLength(1);
 });
 
 test("goes live when the PDS can't say what its newest rev is", async () => {

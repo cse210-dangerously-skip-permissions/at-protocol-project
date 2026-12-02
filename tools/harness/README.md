@@ -52,13 +52,17 @@ npm run harness -- --scenario publish-during-rebuild
 
 `src/scenarios/publish-during-rebuild.ts` checks the consumer's cutover from a rebuild to the live feed (#71, #72). It is not part of `--scenario all`: it audits nothing and has no predicted verdict, so the table shows it as `unpredicted`.
 
-One run is ten rounds, each on its own stream. A publisher writes the seeded workload without pausing. Once a few events exist, a fresh consumer starts (an empty in-memory view, so it rebuilds from a snapshot), and the publisher keeps going until a few more are written after the consumer is live. Then the consumer's view is compared with what was published:
+A run needs ten rounds that count, each on its own stream. A publisher writes the seeded workload without pausing. Once a few events exist, a fresh consumer is started partway through a write, at a random point of it (an empty in-memory view, so it rebuilds from a snapshot), and the publisher keeps going until a few more are written after the consumer is live. Then the consumer's view is compared with what was published:
 
 - `missing`: a published event the view lacks, or holds under another CID.
 - `extra`: an event in the view that was never published.
-- `duplicates`: an event that more than one applied commit carried. The view is keyed by seq, so it cannot hold an event twice; this counts a commit applied twice.
+- `duplicates`: an event applied on top of a copy the consumer already had. The view is keyed by seq, so it cannot show an event twice. This counts an event that a commit carried although the last snapshot already held it, and one that two applied commits carried.
 
-Any of these above zero fails the run with exit 1 and names the round. All ten rounds still run first, because a race that shows up once in ten counts. A passing row records `rounds`, `published`, and the three zeros, plus `cutoverMedian` and `cutoverMax`: how long a consumer took from start to live. It runs in A0 or A1 only.
+Any of these above zero fails the run with exit 1 and names the round, after the remaining rounds have run.
+
+**A round counts only if a write finished while the consumer was starting** (`duringCutover` above zero). A start can fit between two writes, and such a round would pass without meeting the race, so it is checked but another is run in its place, up to thirty in all. If fewer than ten count, the run fails. A round also fails if the publisher stalls on either side of the start, if its last write does not finish, or if the consumer is not live within 20 seconds, in which case the start is aborted.
+
+A passing row records `rounds`, `skippedRounds`, `published`, `duringCutover`, and the three zeros, plus `cutoverMedian` and `cutoverMax` for the rounds that counted: how long a consumer took from start to live. It runs in A0 or A1 only.
 
 ## Baseline server (S0)
 
