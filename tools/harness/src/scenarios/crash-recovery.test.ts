@@ -1,5 +1,6 @@
 import { ChildProcess, spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { ConsumerStore } from "@trustlab/consumer";
 import { loadLocalEnv } from "@trustlab/contracts";
 import { runPublish } from "@trustlab/publisher";
@@ -57,34 +58,39 @@ function events(from: number, to: number) {
   }));
 }
 
-const signals: (NodeJS.Signals | number | undefined)[] = [];
+const signals: NodeJS.Signals[] = [];
 
 /**
  * A consumer process that prints `line` when it starts and exits when
- * killed, once.
+ * killed, once, reporting the signal it was killed with.
  *
  * @param line - What it prints, or `null` to exit with code 1 instead.
+ * @param exitsOnItsOwn - Exit with code 0 and no signal when killed, as a
+ *   process that had already stopped by itself would report.
  * @returns The child.
  */
-function consumerChild(line: string | null): ChildProcess {
+function consumerChild(
+  line: string | null,
+  exitsOnItsOwn = false,
+): ChildProcess {
   const child = new ChildProcess();
   const stdout = new PassThrough();
   let exited = false;
-  const exit = (code: number) => {
+  const exit = (code: number | null, signal: NodeJS.Signals | null) => {
     if (exited) return;
     exited = true;
-    child.emit("exit", code);
+    child.emit("exit", code, signal);
   };
   Object.assign(child, {
     stdout,
-    kill: vi.fn((signal?: NodeJS.Signals | number) => {
+    kill: vi.fn((signal: NodeJS.Signals) => {
       signals.push(signal);
-      setImmediate(() => exit(0));
+      setImmediate(() => (exitsOnItsOwn ? exit(0, null) : exit(null, signal)));
       return true;
     }),
   });
   setImmediate(() => {
-    if (line === null) exit(1);
+    if (line === null) exit(1, null);
     else stdout.write(line);
   });
   return child;
@@ -110,15 +116,12 @@ afterEach(() => {
 
 test("diffView matches on seq and CID", () => {
   const reference = events(1, 3);
-  expect(diffView(reference, reference)).toEqual({
-    missing: 0,
-    duplicates: 0,
-    extra: 0,
-  });
+  expect(diffView(reference, reference)).toEqual({ missing: 0, extra: 0 });
   const [first, second] = reference;
-  expect(
-    diffView(reference, [first!, first!, { ...second!, cid: "other" }]),
-  ).toEqual({ missing: 2, duplicates: 1, extra: 1 });
+  expect(diffView(reference, [first!, { ...second!, cid: "other" }])).toEqual({
+    missing: 2,
+    extra: 1,
+  });
 });
 
 test("SIGKILLs the consumer once it stores an event, publishes 10 more, and restarts on the same file", async () => {
@@ -135,10 +138,13 @@ test("SIGKILLs the consumer once it stores an event, publishes 10 more, and rest
     published: 20,
     atKill: 4,
     missing: 0,
-    duplicates: 0,
     extra: 0,
   });
   expect(signals).toEqual(["SIGKILL", "SIGINT"]);
+  // Only the first start waits for its feed: the restart resumes from its cursor.
+  expect(
+    vi.mocked(sleep).mock.calls.filter(([ms]) => ms === 1000),
+  ).toHaveLength(1);
   const [first, second] = vi.mocked(spawn).mock.calls;
   expect(first?.[1]).toContain("--db");
   expect(second?.[1]).toEqual(first?.[1]);
@@ -154,7 +160,7 @@ test("SIGKILLs the consumer once it stores an event, publishes 10 more, and rest
 test("a view that never catches up is reported as missing events", async () => {
   fakes.getEvents.mockReturnValue(events(1, 10));
   const result = await runCrashRecovery(env, { stream: "releases", seed: 1 });
-  expect(result).toMatchObject({ missing: 10, duplicates: 0, extra: 0 });
+  expect(result).toMatchObject({ missing: 10, extra: 0 });
 });
 
 test("a consumer that stores nothing to kill mid-stream stops the run", async () => {
@@ -166,6 +172,17 @@ test("a consumer that stores nothing to kill mid-stream stops the run", async ()
   expect(signals).toEqual(["SIGKILL"]);
 });
 
+test("a consumer that exits on its own instead of by the SIGKILL stops the run", async () => {
+  fakes.getEvents.mockReturnValue(events(1, 4));
+  vi.mocked(spawn).mockImplementation(() => consumerChild(started, true));
+  await expect(
+    runCrashRecovery(env, { stream: "releases", seed: 1 }),
+  ).rejects.toThrow("exited on its own (no signal)");
+  // Nothing more was published and there was no restart.
+  expect(runPublish).toHaveBeenCalledTimes(1);
+  expect(spawn).toHaveBeenCalledTimes(1);
+});
+
 test("a consumer that exits before it starts consuming stops the run", async () => {
   vi.mocked(spawn).mockImplementation(() => consumerChild(null));
   await expect(
@@ -173,7 +190,7 @@ test("a consumer that exits before it starts consuming stops the run", async () 
   ).rejects.toThrow("exited before it started consuming");
 });
 
-test("the scenario passes with no missing, duplicate, or extra events", async () => {
+test("the scenario passes with no missing or extra events", async () => {
   fakes.getEvents.mockReturnValue(events(1, 20));
   const outcome = await crashRecovery.run({
     config: "A0",
@@ -184,13 +201,8 @@ test("the scenario passes with no missing, duplicate, or extra events", async ()
     published: 20,
     atKill: 20,
     missing: 0,
-    duplicates: 0,
     extra: 0,
   });
   expect(Object.keys(outcome.timingsMs ?? {})).toEqual(["restart"]);
-  expect(crashRecovery.expectedCounts).toEqual({
-    missing: 0,
-    duplicates: 0,
-    extra: 0,
-  });
+  expect(crashRecovery.expectedCounts).toEqual({ missing: 0, extra: 0 });
 });

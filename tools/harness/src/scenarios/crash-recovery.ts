@@ -17,27 +17,33 @@ import { WORKLOAD } from "./lab.js";
 
 /** Events published before the kill, and again while the consumer is down (#52). */
 const BATCH = 10;
-/** How long the consumer's firehose gets to connect after it says it started. */
+/** How long the first consumer's firehose gets to connect after it says it started. */
 const CONNECT_WAIT_MS = 1000;
 /** How long the first consumer gets to store its first live event. */
 const FIRST_EVENT_TIMEOUT_MS = 15_000;
 /** How long the restarted consumer gets to catch up before the view is compared. */
 const CATCH_UP_TIMEOUT_MS = 15_000;
-const POLL_MS = 100;
-/** Events arrive about every 20 ms, so the kill polls faster to land inside the batch. */
-const KILL_POLL_MS = 5;
+/**
+ * Events arrive about every 20 ms, so the kill lands inside the batch, and
+ * `restartMs` is not mostly polling delay.
+ */
+const POLL_MS = 5;
 
 const CONSUMER_MAIN = fileURLToPath(
   new URL("../../../../services/consumer/src/main.ts", import.meta.url),
 );
 
-/** How a consumer's view of a stream differs from what the publisher wrote. */
+/**
+ * How a consumer's view of a stream differs from what the publisher wrote.
+ *
+ * There is no duplicate count: the view's key is `(did, stream, seq)`, so it
+ * can't hold a seq twice, and the store skips a replayed commit by its
+ * cursor. A commit applied twice would leave no trace in the view to count.
+ */
 export interface ViewDiff {
   /** Published seq and CID pairs that are not in the view. */
   missing: number;
-  /** View entries that repeat a seq and CID pair already in the view. */
-  duplicates: number;
-  /** Distinct view entries that the publisher never returned. */
+  /** View entries that the publisher never returned. */
   extra: number;
 }
 
@@ -59,7 +65,6 @@ export function diffView(
   const seen = new Set(view.map(key));
   return {
     missing: [...expected].filter((pair) => !seen.has(pair)).length,
-    duplicates: view.length - seen.size,
     extra: [...seen].filter((pair) => !expected.has(pair)).length,
   };
 }
@@ -92,7 +97,8 @@ export interface CrashRecoveryResult extends ViewDiff {
  * @returns The counts. A view that never catches up is reported as missing
  *   events, not thrown.
  * @throws If the first consumer stores no event within
- *   `FIRST_EVENT_TIMEOUT_MS`, so there was nothing to kill mid-stream.
+ *   `FIRST_EVENT_TIMEOUT_MS`, or exits on its own instead of by the SIGKILL,
+ *   so there was no kill mid-stream.
  */
 export async function runCrashRecovery(
   env: LocalEnv,
@@ -119,15 +125,20 @@ export async function runCrashRecovery(
           `the consumer stored no event within ${FIRST_EVENT_TIMEOUT_MS} ms, so it could not be killed mid-stream`,
         );
       }
-      await sleep(KILL_POLL_MS);
+      await sleep(POLL_MS);
     }
-    await consumer.stop("SIGKILL");
+    const signal = await consumer.stop("SIGKILL");
+    if (signal !== "SIGKILL") {
+      throw new Error(
+        `the consumer exited on its own (${signal ?? "no signal"}) before the SIGKILL, so it was not killed mid-stream`,
+      );
+    }
     return readView().length;
   };
 
   let consumer: RunningConsumer | undefined;
   try {
-    consumer = await startConsumerProcess(db);
+    consumer = await startConsumerProcess(db, { waitForFeed: true });
     const [published, atKill] = await Promise.all([
       publish(),
       killMidStream(consumer),
@@ -135,7 +146,8 @@ export async function runCrashRecovery(
 
     published.push(...(await publish()));
     const restart = performance.now();
-    consumer = await startConsumerProcess(db);
+    // No wait: the restart resumes from its cursor, so it replays what it missed.
+    consumer = await startConsumerProcess(db, { waitForFeed: false });
     const deadline = Date.now() + CATCH_UP_TIMEOUT_MS;
     while (
       readView().length < published.length &&
@@ -163,30 +175,40 @@ export async function runCrashRecovery(
 interface RunningConsumer {
   /** Whether the process is still running. */
   running(): boolean;
-  /** Send `signal` and wait for the process to exit. Does nothing once it has. */
-  stop(signal: NodeJS.Signals): Promise<void>;
+  /**
+   * Send `signal` and wait for the process to exit. Sends nothing once it has.
+   *
+   * @returns The signal that ended the process, or `null` if it exited on its own.
+   */
+  stop(signal: NodeJS.Signals): Promise<NodeJS.Signals | null>;
 }
 
 /**
- * Start `services/consumer/src/main.ts` on `db` and wait until its firehose
- * should be connected. It runs under `node --import tsx`, not `npx`, so a
- * signal reaches the consumer itself.
+ * Start `services/consumer/src/main.ts` on `db` and wait until it says it is
+ * consuming. It runs under `node --import tsx`, not `npx`, so a signal
+ * reaches the consumer itself.
  *
  * @param db - The consumer's database file.
+ * @param opts - `waitForFeed`: also wait `CONNECT_WAIT_MS` for the socket to
+ *   open. A consumer with no cursor needs it, or an event published before
+ *   the socket opens is never seen.
  * @returns The running consumer.
  * @throws If it exits before it says it is consuming.
  */
-async function startConsumerProcess(db: string): Promise<RunningConsumer> {
+async function startConsumerProcess(
+  db: string,
+  opts: { waitForFeed: boolean },
+): Promise<RunningConsumer> {
   const child: ChildProcess = spawn(
     process.execPath,
     ["--import", "tsx", CONSUMER_MAIN, "--db", db],
     { stdio: ["ignore", "pipe", "inherit"] },
   );
   let exited = false;
-  const exit = new Promise<void>((resolve) => {
-    child.once("exit", () => {
+  const exit = new Promise<NodeJS.Signals | null>((resolve) => {
+    child.once("exit", (_code, signal) => {
       exited = true;
-      resolve();
+      resolve(signal);
     });
   });
   await new Promise<void>((resolve, reject) => {
@@ -201,25 +223,25 @@ async function startConsumerProcess(db: string): Promise<RunningConsumer> {
     });
   });
   // shortcut: fixed wait for the socket to open, as in tests/integration/restart.test.ts.
-  await sleep(CONNECT_WAIT_MS);
+  if (opts.waitForFeed) await sleep(CONNECT_WAIT_MS);
   return {
     running: () => !exited,
-    async stop(signal) {
-      if (exited) return;
-      child.kill(signal);
-      await exit;
+    stop(signal) {
+      if (!exited) child.kill(signal);
+      return exit;
     },
   };
 }
 
 /**
  * The crash-recovery scenario (#52). It has no verdict: it passes when the
- * restarted consumer's view has no missing, duplicate, or extra events. The
+ * restarted consumer's view has no missing or extra events. `ViewDiff` says
+ * why there is no duplicate count. The
  * stack is reset before each run, so the workload's stream is fresh.
  */
 export const crashRecovery: Scenario = {
   name: "crash-recovery",
-  expectedCounts: { missing: 0, duplicates: 0, extra: 0 },
+  expectedCounts: { missing: 0, extra: 0 },
   async run() {
     const { restartMs, ...counts } = await runCrashRecovery(loadLocalEnv(), {
       stream: WORKLOAD.stream,

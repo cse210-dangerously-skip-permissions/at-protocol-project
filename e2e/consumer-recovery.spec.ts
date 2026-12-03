@@ -5,12 +5,14 @@ import { runCrashRecovery } from "@trustlab/harness";
 // Story #19: as a consumer, I can recover after a crash without losing or
 // duplicating events.
 //
-// A consumer runs as its own process on a database file. The publisher
-// writes 10 events, the consumer is killed with SIGKILL (no clean stop), the
-// publisher writes 10 more while it is down, and the consumer is restarted on
-// the same file. Its view must hold exactly the seq and CID pairs the
-// publisher returned. The harness's `crash-recovery` scenario (#52) runs the
-// same steps on a reset stack.
+// A consumer runs as its own process on a database file. While the publisher
+// writes 10 events, the consumer is killed with SIGKILL (no clean stop) as
+// soon as it has stored one, the publisher writes 10 more while it is down,
+// and the consumer is restarted on the same file. Its view must hold exactly
+// the seq and CID pairs the publisher returned. The view's key is
+// (did, stream, seq), so it can't hold an event twice: no missing and no
+// extra events is the whole check. The harness's `crash-recovery` scenario
+// (#52) runs the same steps on a reset stack.
 //
 // No browser: this drives the consumer process. Needs the local AT network:
 // `npm run stack:up`.
@@ -47,7 +49,7 @@ async function requireStack(): Promise<LocalEnv> {
   return stack as LocalEnv;
 }
 
-test("a consumer killed mid-stream recovers with no missing or duplicate events", async () => {
+test("a consumer killed mid-stream recovers with no missing or extra events", async () => {
   test.setTimeout(90_000);
   const env = await requireStack();
   const result = await runCrashRecovery(env, {
@@ -57,7 +59,6 @@ test("a consumer killed mid-stream recovers with no missing or duplicate events"
   expect(result).toMatchObject({
     published: 20,
     missing: 0,
-    duplicates: 0,
     extra: 0,
   });
 });
