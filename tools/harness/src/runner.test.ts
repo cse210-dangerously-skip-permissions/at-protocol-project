@@ -101,9 +101,10 @@ test("rejects invalid requests before reset and releases the lock after failure"
   ).resolves.toHaveLength(1);
 });
 
-test("lists smoke and then the suite", () => {
+test("lists smoke, crash recovery, and then the suite", () => {
   expect(listScenarios().map((scenario) => scenario.name)).toEqual([
     "smoke",
+    "crash-recovery",
     "interior-edit",
     "suffix-rewrite",
     "truncation",

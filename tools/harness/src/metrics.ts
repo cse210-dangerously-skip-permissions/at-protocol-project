@@ -12,6 +12,8 @@ import type { ScenarioOutcome } from "./runner.js";
 export const metricKeys = {
   /** Timing: rebuilding the consumer view from a repo snapshot. */
   recovery: "recovery",
+  /** Timing: restarting a killed consumer until its view holds every published event. */
+  restart: "restart",
   /**
    * Timing: total time in the verifier across every checkpoint checked. Run 1
    * of a process also pays one-time JIT and crypto setup, so report the median
