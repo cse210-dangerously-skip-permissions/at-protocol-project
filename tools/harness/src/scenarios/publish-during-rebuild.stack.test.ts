@@ -127,6 +127,7 @@ test("runs ten counted rounds against fresh in-memory consumers and reports the 
 });
 
 test("counts an event applied on top of the snapshot, and ignores other streams", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const commit = (stream: string) => ({
     events: [{ stream, seq: 1, cid: "cid-1" }],
   });
@@ -137,11 +138,15 @@ test("counts an event applied on top of the snapshot, and ignores other streams"
     commit("unrelated"),
   ];
 
-  await expect(publishDuringRebuild.run(ctx)).rejects.toThrow(
-    /1 of \d+ rounds lost or repeated events\nround 1: published=\d+ duringCutover=\d+ missing=0 extra=0 duplicates=1/,
+  const outcome = await publishDuringRebuild.run(ctx);
+
+  // The run completes and reports the count; the runner calls it a mismatch.
+  expect(outcome.counts).toMatchObject({ rounds: 10, duplicates: 1 });
+  expect(errors).toHaveBeenCalledWith(
+    expect.stringMatching(
+      /round 1 published=\d+ duringCutover=\d+ missing=0 extra=0 duplicates=1/,
+    ),
   );
-  // The other rounds still ran.
-  expect(stack.consumerOptions.length).toBeGreaterThanOrEqual(10);
 });
 
 test("closes the store when the consumer cannot start", async () => {

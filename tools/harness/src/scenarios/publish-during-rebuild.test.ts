@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   compareView,
   publishDuringRebuild,
@@ -404,6 +404,19 @@ describe("runRound", () => {
 });
 
 describe("runRounds", () => {
+  let errors: string[];
+
+  beforeEach(() => {
+    errors = [];
+    vi.spyOn(console, "error").mockImplementation((line: string) => {
+      errors.push(line);
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   test("runs each round on its own stream and totals the counts", async () => {
     const { deps, log, published } = fakeStack();
 
@@ -444,37 +457,73 @@ describe("runRounds", () => {
     expect(outcome.counts).toMatchObject({ rounds: 3, skippedRounds: 2 });
   });
 
-  test("fails if too few rounds ever meet the race", async () => {
+  test("reports fewer rounds, and says why, if too few ever meet the race", async () => {
     const { deps } = fakeStack({ startMs: 0 });
 
-    await expect(runRounds(deps, 2, LIMITS)).rejects.toThrow(
-      "only 0 of 6 rounds had a write finish during the cutover, and 2 are needed",
-    );
+    const outcome = await runRounds(deps, 2, LIMITS);
+
+    // Six were run, none counted: `rounds` is what the runner checks.
+    expect(outcome.counts).toMatchObject({
+      rounds: 0,
+      skippedRounds: 6,
+      missing: 0,
+      extra: 0,
+      duplicates: 0,
+    });
+    expect(errors).toEqual([
+      "publish-during-rebuild: only 0 of 6 rounds had a write finish during the cutover, and 2 are needed",
+    ]);
   });
 
-  test("fails, naming the round, when one view is short, after running them all", async () => {
+  test("totals what a short view lacks, names the round, and still runs the rest", async () => {
     const { deps, log } = fakeStack([
       {},
       { view: (published) => published.slice(1) },
       {},
     ]);
 
-    await expect(runRounds(deps, 3, LIMITS)).rejects.toThrow(
-      /1 of 3 rounds lost or repeated events\nround 2: published=\d+ duringCutover=\d+ missing=1 extra=0 duplicates=0/,
-    );
+    const outcome = await runRounds(deps, 3, LIMITS);
+
+    expect(outcome.counts).toMatchObject({
+      rounds: 3,
+      missing: 1,
+      extra: 0,
+      duplicates: 0,
+    });
+    expect(errors).toEqual([
+      expect.stringMatching(
+        /^publish-during-rebuild: round 2 published=\d+ duringCutover=\d+ missing=1 extra=0 duplicates=0$/,
+      ),
+    ]);
     // A failing round does not stop the ones after it.
     expect(log.filter((line) => line.startsWith("start"))).toHaveLength(3);
   });
 
-  test("a round that does not count still fails the run if its view is wrong", async () => {
+  test("a round that does not count still adds what its view got wrong", async () => {
     const { deps } = fakeStack([
       { startMs: 0, view: (published) => published.slice(1) },
       {},
     ]);
 
-    await expect(runRounds(deps, 1, LIMITS)).rejects.toThrow(
-      /round 1: published=\d+ duringCutover=0 missing=1/,
+    const outcome = await runRounds(deps, 1, LIMITS);
+
+    expect(outcome.counts).toMatchObject({
+      rounds: 1,
+      skippedRounds: 1,
+      missing: 1,
+    });
+    expect(errors[0]).toMatch(
+      /round 1 published=\d+ duringCutover=0 missing=1/,
     );
+  });
+
+  test("adds up duplicates over the rounds", async () => {
+    const { deps } = fakeStack({
+      snapshot: (published) => published.slice(0, 2),
+      applied: (published) => [published[1]!],
+    });
+
+    expect((await runRounds(deps, 2, LIMITS)).counts?.duplicates).toBe(2);
   });
 
   test("with no rounds there is nothing to time", async () => {
@@ -500,9 +549,15 @@ describe("runRounds", () => {
 });
 
 describe("the scenario", () => {
-  test("runs on AT only, and predicts no verdict", async () => {
+  test("runs on AT only, and predicts counts where the suite predicts a verdict", async () => {
     expect(publishDuringRebuild.name).toBe("publish-during-rebuild");
     expect(publishDuringRebuild.expected).toBeUndefined();
+    expect(publishDuringRebuild.expectedCounts).toEqual({
+      rounds: ROUNDS,
+      missing: 0,
+      extra: 0,
+      duplicates: 0,
+    });
     expect(await publishDuringRebuild.unavailable?.("A0")).toBeUndefined();
     expect(await publishDuringRebuild.unavailable?.("A1")).toBeUndefined();
     for (const config of ["S0", "S1"] as const) {

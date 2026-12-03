@@ -7,12 +7,13 @@ import {
 import { loadLocalEnv } from "@trustlab/contracts";
 import { login, runPublish } from "@trustlab/publisher";
 import type { Scenario, ScenarioOutcome } from "../runner.js";
+import { diffView } from "./crash-recovery.js";
 
 // REC-6 (#72): the publisher keeps writing while a fresh consumer starts.
 // The consumer's cutover (#71) holds the live feed, rebuilds from a
 // snapshot, and drains what it held, so its view must end with every event
 // once. This is a correctness check, not an audit: it returns counts, no
-// verdict, and it fails the run if anything is missing or repeated.
+// verdict, and the runner compares them with `expectedCounts`.
 //
 // A round only counts if a write finished while the consumer was starting.
 // A start can fit between two writes, and such a round would pass without
@@ -61,14 +62,12 @@ export function compareView(
   snapshot: readonly SeqCid[],
 ): ViewDifference {
   const key = (event: SeqCid) => `${event.seq}:${event.cid}`;
-  const publishedKeys = new Set(published.map(key));
-  const viewKeys = new Set(view.map(key));
   const snapshotKeys = new Set(snapshot.map(key));
   const appliedKeys = new Set(applied.map(key));
   const replayed = [...appliedKeys].filter((k) => snapshotKeys.has(k)).length;
   return {
-    missing: published.filter((event) => !viewKeys.has(key(event))).length,
-    extra: view.filter((event) => !publishedKeys.has(key(event))).length,
+    // The same seq and CID comparison the crash-recovery scenario uses.
+    ...diffView(published, view),
     duplicates: applied.length - appliedKeys.size + replayed,
   };
 }
@@ -315,20 +314,21 @@ export async function runRound(
 }
 
 /**
- * Run rounds until enough of them met the race, and fail if any view
+ * Run rounds until enough of them met the race, and total how each view
  * differs from what was published.
  *
  * A round where no write finished during the consumer's start is checked
  * like any other, but it does not count toward `rounds`, and another is run
- * in its place.
+ * in its place. A round whose view differs is reported on stderr with its
+ * counts, and the rounds after it still run.
  *
  * @param deps - The publisher and the consumer.
  * @param rounds - How many counted rounds are needed.
  * @param limits - How much to publish on each side of each cutover.
  * @returns Totals over all rounds, and the median and slowest cutover of the
- *   counted ones.
- * @throws Error naming each round whose view was missing, repeating, or
- *   holding an event it should not, or if too few rounds met the race.
+ *   counted ones. A pass has `rounds` as asked and no missing, extra, or
+ *   duplicate events; `rounds` is lower if too few met the race.
+ * @throws Error if a round cannot be run: see `runRound`.
  */
 export async function runRounds(
   deps: RoundDeps,
@@ -336,43 +336,37 @@ export async function runRounds(
   limits: RoundLimits = LIMITS,
 ): Promise<ScenarioOutcome> {
   const counted: RoundResult[] = [];
-  const failures: string[] = [];
-  let published = 0;
-  let attempts = 0;
+  const all: RoundResult[] = [];
   while (
     counted.length < rounds &&
-    attempts < rounds * MAX_ATTEMPTS_PER_ROUND
+    all.length < rounds * MAX_ATTEMPTS_PER_ROUND
   ) {
-    attempts += 1;
-    const result = await runRound(deps, `pdr${attempts}`, limits);
-    published += result.published;
+    const result = await runRound(deps, `pdr${all.length + 1}`, limits);
+    all.push(result);
     if (result.missing + result.extra + result.duplicates > 0) {
-      failures.push(
-        `round ${attempts}: published=${result.published} duringCutover=${result.duringCutover} missing=${result.missing} extra=${result.extra} duplicates=${result.duplicates}`,
+      console.error(
+        `publish-during-rebuild: round ${all.length} published=${result.published} duringCutover=${result.duringCutover} missing=${result.missing} extra=${result.extra} duplicates=${result.duplicates}`,
       );
     }
     if (result.duringCutover > 0) counted.push(result);
   }
-  if (failures.length > 0) {
-    throw new Error(
-      `publish-during-rebuild: ${failures.length} of ${attempts} rounds lost or repeated events\n${failures.join("\n")}`,
-    );
-  }
   if (counted.length < rounds) {
-    throw new Error(
-      `publish-during-rebuild: only ${counted.length} of ${attempts} rounds had a write finish during the cutover, and ${rounds} are needed`,
+    console.error(
+      `publish-during-rebuild: only ${counted.length} of ${all.length} rounds had a write finish during the cutover, and ${rounds} are needed`,
     );
   }
+  const total = (pick: (result: RoundResult) => number) =>
+    all.reduce((sum, result) => sum + pick(result), 0);
   const cutovers = counted.map((r) => r.cutoverMs).sort((a, b) => a - b);
   return {
     counts: {
       rounds: counted.length,
-      skippedRounds: attempts - counted.length,
-      published,
+      skippedRounds: all.length - counted.length,
+      published: total((r) => r.published),
       duringCutover: counted.reduce((sum, r) => sum + r.duringCutover, 0),
-      missing: 0,
-      extra: 0,
-      duplicates: 0,
+      missing: total((r) => r.missing),
+      extra: total((r) => r.extra),
+      duplicates: total((r) => r.duplicates),
     },
     timingsMs: {
       cutoverMedian: cutovers[Math.floor((cutovers.length - 1) / 2)] ?? 0,
@@ -446,6 +440,8 @@ async function stackDeps(): Promise<RoundDeps> {
  */
 export const publishDuringRebuild: Scenario = {
   name: "publish-during-rebuild",
+  // Ten rounds that met the race, and every view exactly what was published.
+  expectedCounts: { rounds: ROUNDS, missing: 0, extra: 0, duplicates: 0 },
   async unavailable(config) {
     return config === "A0" || config === "A1"
       ? undefined
