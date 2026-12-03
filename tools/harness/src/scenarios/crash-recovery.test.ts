@@ -157,6 +157,31 @@ test("SIGKILLs the consumer once it stores an event, publishes 10 more, and rest
   );
 });
 
+test("the batch size and the catch-up time can be raised for larger workloads", async () => {
+  vi.mocked(runPublish)
+    .mockReset()
+    .mockResolvedValueOnce(events(1, 50))
+    .mockResolvedValueOnce(events(51, 100));
+  // The view stays at 50 events, so the restart waits out its whole deadline.
+  fakes.getEvents.mockReturnValue(events(1, 50));
+  const before = Date.now();
+
+  const result = await runCrashRecovery(env, {
+    stream: "releases",
+    seed: 1,
+    batch: 50,
+    catchUpTimeoutMs: 60_000,
+  });
+
+  expect(runPublish).toHaveBeenCalledWith(
+    { stream: "releases", seed: 1, count: 50 },
+    expect.anything(),
+  );
+  expect(result).toMatchObject({ published: 100, missing: 50 });
+  // The fake clock moves only when the code sleeps, so this is the deadline.
+  expect(Date.now() - before).toBeGreaterThanOrEqual(60_000);
+});
+
 test("a view that never catches up is reported as missing events", async () => {
   fakes.getEvents.mockReturnValue(events(1, 10));
   const result = await runCrashRecovery(env, { stream: "releases", seed: 1 });

@@ -105,6 +105,8 @@ test("lists smoke, crash recovery, and then the suite", () => {
   expect(listScenarios().map((scenario) => scenario.name)).toEqual([
     "smoke",
     "crash-recovery",
+    "recovery-100",
+    "recovery-2000",
     "interior-edit",
     "suffix-rewrite",
     "truncation",

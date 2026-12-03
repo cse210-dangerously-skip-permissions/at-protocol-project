@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { Verdict } from "@trustlab/contracts";
 import { runPublish } from "@trustlab/publisher";
 import { crashRecovery } from "./scenarios/crash-recovery.js";
+import { recoveryMeasurements } from "./scenarios/recovery-measurements.js";
 import { suite } from "./scenarios/index.js";
 
 const configs = ["A0", "A1", "S0", "S1"] as const;
@@ -82,12 +83,13 @@ const scenarios: Scenario[] = [
     },
   },
   crashRecovery,
+  ...recoveryMeasurements,
   ...suite,
 ];
 
 /**
- * Every scenario the runner knows: smoke, crash recovery, then the suite in
- * ADR-007's order.
+ * Every scenario the runner knows: smoke, crash recovery and the recovery
+ * measurements, then the suite in ADR-007's order.
  *
  * @returns The scenarios.
  */
