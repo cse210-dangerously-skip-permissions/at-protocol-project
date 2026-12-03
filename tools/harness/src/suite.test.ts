@@ -143,3 +143,33 @@ test("the table lines up expected against actual verdicts", () => {
     ].join("\n"),
   );
 });
+
+test("a scenario with expected counts matches on those counts", async () => {
+  vi.mocked(runScenario).mockResolvedValue([
+    {
+      ...row("crash-recovery", "A0", 1),
+      outcome: {
+        counts: { missing: 0, extra: 0, published: 20 },
+      },
+    },
+    {
+      ...row("crash-recovery", "A0", 2),
+      outcome: { counts: { missing: 3, extra: 0 } },
+    },
+    row("crash-recovery", "A0", 3),
+  ]);
+
+  const rows = await runSuite(["crash-recovery"], ["A0"], 3);
+
+  expect(rows.map((r) => r.status)).toEqual(["match", "mismatch", "mismatch"]);
+  expect(formatSuite(rows)).toBe(
+    [
+      "scenario        config  run  expected           actual             result",
+      "crash-recovery  A0      1    missing=0 extra=0  missing=0 extra=0  match",
+      "crash-recovery  A0      2    missing=0 extra=0  missing=3 extra=0  mismatch",
+      "crash-recovery  A0      3    missing=0 extra=0  missing=- extra=-  mismatch",
+      "",
+      "3 run(s): 1 match, 2 mismatch, 0 unpredicted; 0 cell(s) skipped.",
+    ].join("\n"),
+  );
+});
