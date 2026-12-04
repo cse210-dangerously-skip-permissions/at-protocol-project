@@ -134,3 +134,22 @@ test("keeps an existing lock and stops before resetting the stack", async () => 
   expect(spawn).not.toHaveBeenCalled();
   await expect(mkdir(lock)).rejects.toMatchObject({ code: "EEXIST" });
 });
+
+test("a failed stack setup stops a standalone gate and restores the caller's run ID", async () => {
+  vi.stubEnv("RUN_ID", "parent");
+  const gate = { name: "week-1-gate", run: vi.fn() };
+  vi.mocked(spawn).mockImplementationOnce(() => {
+    const child = new ChildProcess();
+    setImmediate(() => child.emit("close", 1));
+    return child;
+  });
+  try {
+    await expect(runScenario(gate, { runs: 3, config: "A0" })).rejects.toThrow(
+      "stack:reset failed (exit 1)",
+    );
+    expect(gate.run).not.toHaveBeenCalled();
+    expect(process.env.RUN_ID).toBe("parent");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

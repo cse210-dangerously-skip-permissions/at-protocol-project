@@ -114,18 +114,22 @@ async function readRows(path: string): Promise<unknown[]> {
  * Reset and seed the local stack for each repetition, recording each success
  * before continuing.
  *
- * @param name - The scenario to run.
+ * @param requested - A registered scenario name or a standalone scenario.
  * @param opts - The configuration and how many repetitions.
  * @returns The rows written, one per run.
  * @throws ScenarioSkippedError, before anything is reset, if the scenario
  *   cannot run in that configuration.
  */
 export async function runScenario(
-  name: string,
+  requested: string | Scenario,
   opts: { config: RunContext["config"]; runs: number },
 ): Promise<ResultRow[]> {
-  const scenario = scenarios.find((entry) => entry.name === name);
-  if (!scenario) throw new Error(`Unknown scenario: ${name}`);
+  const scenario =
+    typeof requested === "string"
+      ? scenarios.find((entry) => entry.name === requested)
+      : requested;
+  if (!scenario) throw new Error(`Unknown scenario: ${requested}`);
+  const { name } = scenario;
   if (!isConfig(opts.config))
     throw new Error(`Unknown configuration: ${opts.config}`);
   if (!Number.isSafeInteger(opts.runs) || opts.runs < 1)
