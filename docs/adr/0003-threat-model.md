@@ -105,3 +105,16 @@ With one honest witness that the consumer queries directly, every checkpoint is 
 - The CID-change flags from #67 are reported alongside the verdict and do not change it. #67 and #68 build to that.
 - `head-behind` and `pds-unreachable` are new reason codes for #79 and #80. `head-behind` goes away once #63 lands. In #68, a signed record at a valid stream record key that fails contract validation yields `conflict`, with reason `invalid-event` for an event or `invalid-head` for a head.
 - Adding more witnesses or sharing checkpoints between consumers requires witness signatures (#77) and a revisit of this ADR.
+
+## Amendment (2026-12-05): who acts on a verdict, and several watchers
+
+This amendment records two decisions the demo work (the `demo` branch) relies on. Nothing above changes.
+
+**Who acts on a verdict.** The system reports; it does not act. The auditor returns a verdict with evidence, consumers decide what to do with it, and a publisher can audit its own stream the same way to learn what changed. Restoring lost content is out of scope: a witness keeps evidence, not content (design doc, operational model). A publisher that loses history, for example by restoring its PDS from an old backup, gets `conflict` (`truncated`), and `conflict` (`rewritten`) once it reuses those seqs. Recovering the lost events is up to the publisher and to anyone who kept copies.
+
+**Several watchers, each queried directly.** The demo asks more than one witness. Each is queried directly, and every checkpoint is still checked against the key in the publisher's DID document, so a conflict from any one of them is as sound as from one witness ("One checkpoint pins the whole prefix" already says two witnesses need no vote). The demo combines them this way:
+
+- The combined verdict audits the checkpoints of every watcher that answered. If none answered, it is `unknown` (`witness-unreachable`).
+- A checkpoint that fails verification still makes the combined verdict `unknown` (`bad-evidence`), as in rule 4. Each watcher's own verdict is reported next to it, so the broken one is visible.
+
+What this does not provide is which watcher saw a head, or when. That still needs witness signatures (#77), so the demo makes no claim about it.
