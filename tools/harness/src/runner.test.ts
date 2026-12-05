@@ -1,5 +1,5 @@
 import { ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPublish } from "@trustlab/publisher";
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { listScenarios, runScenario, ScenarioSkippedError } from "./runner.js";
 
 vi.mock("node:child_process", { spy: true });
+vi.mock("node:fs/promises", { spy: true });
 vi.mock("@trustlab/publisher", () => ({ runPublish: vi.fn() }));
 
 /** Return a child that completes on the next event loop turn. */
@@ -105,6 +106,8 @@ test("lists smoke, the recovery checks, and then the suite", () => {
   expect(listScenarios().map((scenario) => scenario.name)).toEqual([
     "smoke",
     "crash-recovery",
+    "recovery-100",
+    "recovery-2000",
     "publish-during-rebuild",
     "interior-edit",
     "suffix-rewrite",
@@ -116,9 +119,10 @@ test("lists smoke, the recovery checks, and then the suite", () => {
 });
 
 test("skips a scenario that cannot run in a configuration before resetting", async () => {
-  const run = runScenario("truncation", { runs: 1, config: "S1" });
+  vi.mocked(access).mockRejectedValueOnce(new Error("ENOENT"));
+  const run = runScenario("pds-unreachable", { runs: 1, config: "A1" });
   await expect(run).rejects.toBeInstanceOf(ScenarioSkippedError);
-  await expect(run).rejects.toThrow("#85");
+  await expect(run).rejects.toThrow("#56");
   expect(spawn).not.toHaveBeenCalled();
   // No lock was taken, so the next run can start.
   await expect(
@@ -134,4 +138,23 @@ test("keeps an existing lock and stops before resetting the stack", async () => 
   );
   expect(spawn).not.toHaveBeenCalled();
   await expect(mkdir(lock)).rejects.toMatchObject({ code: "EEXIST" });
+});
+
+test("a failed stack setup stops a standalone gate and restores the caller's run ID", async () => {
+  vi.stubEnv("RUN_ID", "parent");
+  const gate = { name: "week-1-gate", run: vi.fn() };
+  vi.mocked(spawn).mockImplementationOnce(() => {
+    const child = new ChildProcess();
+    setImmediate(() => child.emit("close", 1));
+    return child;
+  });
+  try {
+    await expect(runScenario(gate, { runs: 3, config: "A0" })).rejects.toThrow(
+      "stack:reset failed (exit 1)",
+    );
+    expect(gate.run).not.toHaveBeenCalled();
+    expect(process.env.RUN_ID).toBe("parent");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

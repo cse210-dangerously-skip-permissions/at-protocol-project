@@ -14,6 +14,14 @@ export const metricKeys = {
   recovery: "recovery",
   /** Timing: restarting a killed consumer until its view holds every published event. */
   restart: "restart",
+  /** Timing: the median `recovery` over one run's samples (#94). */
+  recoveryP50: "recoveryP50",
+  /** Timing: the 95th percentile `recovery` over one run's samples, by nearest rank (#94). */
+  recoveryP95: "recoveryP95",
+  /** Timing: the median `restart` over one run's samples (#94). */
+  restartP50: "restartP50",
+  /** Timing: the 95th percentile `restart` over one run's samples, by nearest rank (#94). */
+  restartP95: "restartP95",
   /**
    * Timing: total time in the verifier across every checkpoint checked. Run 1
    * of a process also pays one-time JIT and crypto setup, so report the median
