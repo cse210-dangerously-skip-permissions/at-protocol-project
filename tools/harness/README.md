@@ -23,6 +23,12 @@ Each repetition deletes the local stack's data volumes, starts the stack, and se
 
 Each completed run appends a row to the JSON array in `results/<UTC start date>/<scenario>.json`. Each row includes a unique `runId`. The harness sets `RUN_ID` for each repetition so publisher, consumer, and witness logs can be matched to that row. Run numbers restart at 1 for each invocation. A failed step stops the command with a nonzero exit code and keeps previously completed rows. The runner uses `results/.running` to prevent overlapping resets. If a process is forcibly terminated, remove this empty directory after confirming the runner has stopped.
 
+## Week-1 gate
+
+Run `npm run gate` from the repository root with Docker Compose available. Each of the three runs resets the selected Compose project's volumes and seeds fresh accounts. The gate shares the harness lock and writes its failure count per run to `results/<UTC date>/week-1-gate.json`.
+
+Each run prints four numbered PASS/FAIL lines: publish two events, verify fresh publishes through the live firehose, compare the restarted consumer's view with the publisher's reference (#52), and run the original and all tampered fixtures (#51). A failed check leaves the remaining checks running and makes the command exit nonzero. A stack setup failure stops the command immediately.
+
 ## Crash recovery
 
 ```sh
