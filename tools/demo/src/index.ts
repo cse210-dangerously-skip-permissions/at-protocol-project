@@ -48,3 +48,11 @@ export {
   sha256,
   shortSum,
 } from "./install.js";
+export {
+  checkTicket,
+  type HeldTicket,
+  seatOf,
+  soldSeats,
+  type TicketCheck,
+  type TicketStatus,
+} from "./shop.js";

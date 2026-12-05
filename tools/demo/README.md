@@ -1,6 +1,6 @@
 # @trustlab/demo
 
-Two demos that run the backbone end to end against the local stack, for the final presentation: an accident (a backup restore) and an attack (a swapped package build).
+Demos that run the backbone end to end against the local stack, for the final presentation: an accident (a backup restore, scripted or in a browser shop) and an attack (a swapped package build).
 
 - **Team:** Foundation
 - **System:** Contracts & Integration (CTR)
@@ -74,6 +74,38 @@ Every machine is a fresh container running the demo installer (`scripts/get.ts`)
 - **Watchers do not stop a brand-new malicious version.** A signed 1.0.2 extends what they saw, so it is accepted (ADR-003: a lie told from the start).
 - **One watcher here.** The restore demo shows several; this one is about the plain and watched installers.
 
+## Ticket shop demo
+
+```sh
+npm run demo:shop                    # then open http://localhost:8792/shop
+```
+
+The restore story in the browser. The run resets the local stack, starts the same three watchers, sells seats A1–A8, and takes the "nightly backup". Then:
+
+1. **Buyer 1 buys a seat** (say A12) in the shop. That really publishes the ticket; the browser's wallet keeps the buyer's own copy of the signed record. The wallet shows it as valid, with the watchers that hold a snapshot of it.
+2. **At the `ops>` prompt in the terminal, type `restore`.** The PDS really stops, its volume is replaced with the backup, and it starts again. Meanwhile the shop says it is offline. When it comes back, A12 is free: the shop's source of truth was rolled back.
+3. **Buyer 2 buys A12** in a private window (another browser profile is another phone). That reuses the lost ticket number.
+4. **Buyer 1's wallet** now says the ticket was issued first and lost by the organizer: the watchers hold a signed fingerprint of it, and the buyer's copy matches. **Buyer 2's wallet** says it was issued second.
+5. **Show both at the door** (`/door`): staff see which ticket came first.
+6. **Optional ending: `careful on`.** The shop audits itself before every sale, so after a restore it pauses sales instead of reselling (ADR-003's 2026-12-05 amendment: a publisher can audit itself).
+
+Other commands: `backup` (a new backup), `audit` (print the watchers' verdicts), `quit`.
+
+### How a ticket is checked
+
+The wallet and the door use `checkTicket` (`src/shop.ts`) with only the holder's copy, the watchers, and the organizer's current record, never the shop's database. The copy must match its own fingerprint (its record's CID is recomputed), and a watcher counts only for snapshots that verify against the key in the organizer's DID document.
+
+| Result        | When                                                                                      |
+| ------------- | ----------------------------------------------------------------------------------------- |
+| Valid         | The record still has the ticket                                                           |
+| Issued first  | The record lost or replaced it, and a watcher holds a snapshot of exactly this ticket     |
+| Issued second | The record has it, but a watcher holds a different ticket at the same number from earlier |
+| No proof      | The record lost it, and no watcher saw it                                                 |
+| Can't verify  | The organizer is unreachable                                                              |
+| Forged        | The copy doesn't match its own fingerprint                                                |
+
+The checks run in the demo server's process for convenience; they use nothing the shop controls. The pages are plain HTML and JavaScript in `shop/`, with no build step, and the checkout takes no payment.
+
 ## Code
 
 | Path                      | What                                                                                           |
@@ -83,6 +115,10 @@ Every machine is a fresh container running the demo installer (`scripts/get.ts`)
 | `src/report.ts`           | Plain-language verdicts and the aligned audit lines                                            |
 | `src/tickets.ts`          | The tickets and how they map onto the release payload                                          |
 | `src/install.ts`          | `runInstall`: the installer's checks, with every side effect passed in as `InstallDeps`        |
+| `src/shop.ts`             | `checkTicket` and `soldSeats`: the wallet's and the door's checks, and which seats are sold    |
+| `scripts/shop.ts`         | The shop demo's server: the API, the pages, and the `ops>` prompt                              |
+| `scripts/demo-stack.ts`   | The stack as the restore and shop demos drive it: watchers, PDS backup and restore, audits     |
+| `shop/`                   | The shop, wallet, and door pages                                                               |
 | `src/release.ts`          | Finding a release, and whether it was withdrawn, in a maintainer's stream                      |
 | `scripts/restore.ts`      | The restore demo's wiring: Docker, the witness processes, the publisher, the snapshot          |
 | `scripts/tmux-restore.sh` | The restore demo's recording layout                                                            |

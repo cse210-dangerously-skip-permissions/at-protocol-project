@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Riverside Hall tickets</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Riverside Hall</h1>
+      <p>Dec 10 show · demo shop: no payment is taken</p>
+    </header>
+    <main>
+      <div id="banner"></div>
+      <h2>Pick a seat</h2>
+      <div class="seats" id="seats"></div>
+      <form id="buy">
+        <label for="holder" class="meta">Your name</label>
+        <input id="holder" autocomplete="off" maxlength="40" required />
+        <button class="primary" id="go" type="submit" disabled>Buy</button>
+      </form>
+      <div class="message" id="message"></div>
+      <p class="meta">
+        Your tickets: <a href="/wallet">wallet</a> · Venue staff:
+        <a href="/door">door scanner</a>
+      </p>
+    </main>
+    <script type="module" src="shop.js"></script>
+  </body>
+</html>

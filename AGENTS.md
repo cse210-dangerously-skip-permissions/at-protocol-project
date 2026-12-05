@@ -8,19 +8,19 @@ Guide for AI coding agents in this repo. Humans start at [README.md](README.md) 
 
 npm workspaces. Import other packages as `@trustlab/<name>` through their `src/index.ts`, never by path. Owning teams are in [.github/CODEOWNERS](.github/CODEOWNERS).
 
-| Path                 | Team       | State                                                                |
-| -------------------- | ---------- | -------------------------------------------------------------------- |
-| `lexicons/`          | Pipeline   | `dev.trustlab.event`, `dev.trustlab.head`                            |
-| `packages/contracts` | all teams  | Types, record keys, `parse*` validators, `loadLocalEnv`              |
-| `services/publisher` | Pipeline   | `login`, `publishEvent`, `readHead`, seeded `publish` command        |
-| `services/consumer`  | Pipeline   | `ConsumerStore` (SQLite view + checkpoint); firehose in #117         |
-| `infra/`             | Foundation | Local PDS + PLC in Docker; seeds `.env.local`                        |
-| `packages/auditor`   | Trust      | `verifyCheckpoint`: offline check of a witness checkpoint            |
-| `packages/recovery`  | Pipeline   | Stub                                                                 |
-| `services/witness`   | Trust      | Stub                                                                 |
-| `tools/cli`          | Foundation | Stub                                                                 |
-| `tools/harness`      | Trust      | Stub                                                                 |
-| `tools/demo`         | Foundation | Presentation demos against the stack (`demo:restore`, `demo:attack`) |
+| Path                 | Team       | State                                                                             |
+| -------------------- | ---------- | --------------------------------------------------------------------------------- |
+| `lexicons/`          | Pipeline   | `dev.trustlab.event`, `dev.trustlab.head`                                         |
+| `packages/contracts` | all teams  | Types, record keys, `parse*` validators, `loadLocalEnv`                           |
+| `services/publisher` | Pipeline   | `login`, `publishEvent`, `readHead`, seeded `publish` command                     |
+| `services/consumer`  | Pipeline   | `ConsumerStore` (SQLite view + checkpoint); firehose in #117                      |
+| `infra/`             | Foundation | Local PDS + PLC in Docker; seeds `.env.local`                                     |
+| `packages/auditor`   | Trust      | `verifyCheckpoint`: offline check of a witness checkpoint                         |
+| `packages/recovery`  | Pipeline   | Stub                                                                              |
+| `services/witness`   | Trust      | Stub                                                                              |
+| `tools/cli`          | Foundation | Stub                                                                              |
+| `tools/harness`      | Trust      | Stub                                                                              |
+| `tools/demo`         | Foundation | Presentation demos against the stack (`demo:restore`, `demo:shop`, `demo:attack`) |
 
 Each package README has the details; read it before editing that package.
 

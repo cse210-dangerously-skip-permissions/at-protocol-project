@@ -46,6 +46,19 @@ export default defineConfig([
     },
   },
   {
+    // The shop demo's pages run in the browser.
+    files: ["tools/demo/shop/**/*.js"],
+    languageOptions: {
+      globals: {
+        console: "readonly",
+        document: "readonly",
+        fetch: "readonly",
+        localStorage: "readonly",
+        setInterval: "readonly",
+      },
+    },
+  },
+  {
     files: ["scripts/**/*.mjs"],
     languageOptions: {
       globals: { console: "readonly", process: "readonly" },

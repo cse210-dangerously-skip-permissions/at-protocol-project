@@ -11,235 +11,37 @@
 // watchers' databases, and the backup go to demo-out/restore/.
 //
 // This file is wiring only: the steps and checks are in ../src/restore.ts,
-// which the unit tests cover.
-import { spawn, type ChildProcess } from "node:child_process";
-import { once } from "node:events";
-import { mkdir, rm } from "node:fs/promises";
-import { createWriteStream } from "node:fs";
+// which the unit tests cover, and the stack is ./demo-stack.ts.
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { IdResolver } from "@atproto/identity";
-import { ConsumerStore } from "@trustlab/consumer";
-import {
-  type HeadRecord,
-  loadLocalEnv,
-  type LocalEnv,
-  type StoredEvent,
-} from "@trustlab/contracts";
-import { pinnedVerifier } from "@trustlab/harness";
 import {
   amendEvent,
-  login,
   type Published,
   publishEvent,
-  type PublisherSession,
   workloadCreatedAt,
 } from "@trustlab/publisher";
-import { fetchSnapshot, planRebuild, SnapshotError } from "@trustlab/recovery";
 import {
-  askWatcher,
-  auditWithWatchers,
   formatResults,
   type RestoreSteps,
   runRestoreDemo,
   TICKET_STREAM,
   ticketPayload,
-  type Watcher,
 } from "../src/index.js";
-import { beat, bold, dim, resetStack, ROOT, run, waitFor } from "./shared.js";
+import { DemoStack } from "./demo-stack.js";
+import { beat, bold, dim, ROOT } from "./shared.js";
 
 const OUT = join(ROOT, "demo-out", "restore");
-const STACK_LOG = join(OUT, "stack.log");
-const COMPOSE = ["compose", "-f", join(ROOT, "infra", "compose.yaml")];
-const PDS_CONTAINER = "trustlab-pds-1";
-const PDS_VOLUME = "trustlab_pds-data";
 const AUTO = process.argv.includes("--auto");
 
-/** A watcher this run asks, and its process when this run started it. */
-interface RunningWatcher {
-  watcher: Watcher;
-  child?: ChildProcess;
-}
-
-const running: RunningWatcher[] = [];
-
-await rm(OUT, { recursive: true, force: true });
-await mkdir(OUT, { recursive: true });
 console.log(bold("Backup-restore demo") + dim(`  (logs in ${OUT})`));
 console.log("Resetting the local AT network in Docker, as the harness does…");
-await resetStack(STACK_LOG);
-const env: LocalEnv = loadLocalEnv();
-let session: PublisherSession = await login(env);
-
-const subject = () => ({ did: env.PUBLISHER_DID, stream: TICKET_STREAM });
+const stack = await DemoStack.start(OUT);
 
 /**
- * Wait until a watcher answers.
+ * Say how the watchers came back after a PDS restart.
  *
- * @param watcher - The watcher.
+ * @param sent - Heartbeats it took.
  */
-async function reachable(watcher: Watcher): Promise<void> {
-  await waitFor(
-    async () =>
-      (await askWatcher(watcher, subject())).checkpoints !== "unreachable",
-    `${watcher.name} to answer`,
-  );
-}
-
-/**
- * Start a witness process on `port`, logging to demo-out/restore.
- *
- * @param name - What the story calls it.
- * @param port - Its API port.
- */
-async function startWatcher(name: string, port: number): Promise<void> {
-  const file = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  const log = createWriteStream(join(OUT, `${file}.log`));
-  const child = spawn(
-    join(ROOT, "node_modules", ".bin", "tsx"),
-    ["services/witness/src/main.ts", "--db", join(OUT, `${file}.db`)],
-    {
-      cwd: ROOT,
-      env: { ...process.env, WITNESS_PORT: String(port) },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  child.stdout.pipe(log);
-  child.stderr.pipe(log);
-  const watcher = { name, url: `http://127.0.0.1:${port}` };
-  running.push({ watcher, child });
-  await reachable(watcher);
-}
-
-/**
- * Whether a watcher holds a checkpoint of `published` in `stream`.
- *
- * @param watcher - The watcher to ask.
- * @param stream - The stream.
- * @param published - What the publisher wrote.
- * @returns True once it has stored that head.
- */
-async function holds(
-  watcher: Watcher,
-  stream: string,
-  published: Published,
-): Promise<boolean> {
-  const answer = await askWatcher(watcher, { did: env.PUBLISHER_DID, stream });
-  return (
-    answer.checkpoints !== "unreachable" &&
-    answer.checkpoints.some(
-      (cp) => cp.seq === published.seq && cp.eventCid === published.cid,
-    )
-  );
-}
-
-/**
- * Wait until every watcher has stored the head at `seq` with `cid`, so each
- * audit sees the same snapshots.
- *
- * @param published - What the publisher wrote.
- */
-async function stored(published: Published): Promise<void> {
-  for (const { watcher } of running) {
-    await waitFor(
-      () => holds(watcher, TICKET_STREAM, published),
-      `${watcher.name} to store #${published.seq}`,
-    );
-  }
-}
-
-let heartbeats = 0;
-
-/**
- * After a PDS restart, wait until every watcher is following the PDS again.
- * A witness without a saved cursor misses whatever is published while it
- * reconnects (#78), so this publishes a heartbeat on its own stream, which
- * the tickets audit never reads, until each watcher has stored one.
- *
- * @returns How many heartbeats it took.
- * @throws If a watcher has not reconnected within 120 s.
- */
-async function watchersBack(): Promise<number> {
-  const deadline = Date.now() + 120_000;
-  let missing = running.map(({ watcher }) => watcher);
-  let sent = 0;
-  while (missing.length > 0) {
-    if (Date.now() > deadline) {
-      throw new Error(
-        `${missing.map((w) => w.name).join(", ")} did not reconnect to the PDS`,
-      );
-    }
-    heartbeats += 1;
-    sent += 1;
-    const beat = await publishEvent(session, {
-      stream: "heartbeat",
-      kind: "release",
-      payload: {
-        name: "heartbeat",
-        version: String(heartbeats),
-        checksum: `probe:${Date.now()}`,
-      },
-      createdAt: new Date().toISOString(),
-    });
-    const until = Date.now() + 5_000;
-    while (missing.length > 0 && Date.now() < until) {
-      await sleep(250);
-      const checks = await Promise.all(
-        missing.map(async (w) => ({
-          w,
-          back: await holds(w, "heartbeat", beat),
-        })),
-      );
-      missing = checks.filter((c) => !c.back).map((c) => c.w);
-    }
-  }
-  return sent;
-}
-
-/**
- * Stop the PDS container, run `script` against its data volume, and start it
- * again. The publisher logs in again afterwards.
- *
- * @param script - A shell script run with the volume at /data and
- *   demo-out/restore at /backup.
- */
-async function withPdsStopped(script: string): Promise<void> {
-  const image = (
-    await run("docker", ["inspect", "-f", "{{.Config.Image}}", PDS_CONTAINER])
-  ).trim();
-  await run("docker", [...COMPOSE, "stop", "pds"], STACK_LOG);
-  await run(
-    "docker",
-    [
-      "run",
-      "--rm",
-      "--entrypoint",
-      "sh",
-      "-v",
-      `${PDS_VOLUME}:/data`,
-      "-v",
-      `${OUT}:/backup`,
-      image,
-      "-c",
-      script,
-    ],
-    STACK_LOG,
-  );
-  await run("docker", [...COMPOSE, "start", "pds"], STACK_LOG);
-  await waitFor(
-    async () =>
-      (
-        await run("docker", [
-          "inspect",
-          "-f",
-          "{{.State.Health.Status}}",
-          PDS_CONTAINER,
-        ])
-      ).trim() === "healthy",
-    "the PDS to be healthy",
-  );
-  session = await login(env);
-  const sent = await watchersBack();
+function reconnected(sent: number): void {
   console.log(
     dim(
       `  every watcher reconnected on its own (${sent} heartbeat${sent === 1 ? "" : "s"} on a separate stream)`,
@@ -253,98 +55,42 @@ const steps: RestoreSteps = {
   async sell(tickets, seed) {
     const sold: Published[] = [];
     for (const ticket of tickets) {
-      const published = await publishEvent(session, {
+      const published = await publishEvent(stack.session, {
         stream: TICKET_STREAM,
         kind: "release",
         payload: ticketPayload(ticket),
         createdAt: (seq) => workloadCreatedAt(seed, seq),
       });
-      await stored(published);
+      await stack.stored(TICKET_STREAM, published);
       sold.push(published);
     }
     return sold;
   },
   async refund(seq) {
-    const published = await amendEvent(session, {
+    const published = await amendEvent(stack.session, {
       stream: TICKET_STREAM,
       kind: "withdraw",
       refSeq: seq,
       createdAt: (next) => workloadCreatedAt(1, next),
     });
-    await stored(published);
+    await stack.stored(TICKET_STREAM, published);
     return published;
   },
-  backup: () => withPdsStopped("cd /data && tar czf /backup/pds-backup.tgz ."),
-  restore: () =>
-    withPdsStopped(
-      "cd /data && find . -mindepth 1 -delete && tar xzf /backup/pds-backup.tgz",
-    ),
-  addWatcher: (name) => startWatcher(name, 2593),
-  async audit() {
-    let events: StoredEvent[] | "unreachable" = "unreachable";
-    let head: HeadRecord | undefined;
-    try {
-      const snapshot = await fetchSnapshot({
-        pdsUrl: env.PDS_URL,
-        plcUrl: env.PLC_URL,
-        did: env.PUBLISHER_DID,
-      });
-      const view = new ConsumerStore(":memory:");
-      try {
-        view.replaceRepo(
-          env.PUBLISHER_DID,
-          snapshot.rev,
-          planRebuild(snapshot).events,
-        );
-        events = view.getEvents(env.PUBLISHER_DID, TICKET_STREAM);
-        head = snapshot.head[TICKET_STREAM];
-      } finally {
-        view.close();
-      }
-    } catch (error) {
-      if (
-        !(error instanceof SnapshotError) ||
-        error.problem !== "pds-unreachable"
-      )
-        throw error;
-    }
-    const answers = await Promise.all(
-      running.map(({ watcher }) => askWatcher(watcher, subject())),
-    );
-    const resolver = new IdResolver({
-      plcUrl: env.PLC_URL,
-      fetch: globalThis.fetch,
-    });
-    const verify = pinnedVerifier(
-      await resolver.did.resolveAtprotoKey(env.PUBLISHER_DID),
-    );
-    return auditWithWatchers(subject(), events, head, answers, verify);
-  },
+  backup: async () => reconnected(await stack.backup()),
+  restore: async () => reconnected(await stack.restore()),
+  addWatcher: (name) => stack.startWatcher(name, 2593),
+  audit: () => stack.audit(TICKET_STREAM),
 };
 
-const venue = { name: "Venue", url: "http://127.0.0.1:2590" };
-running.push({ watcher: venue });
-await reachable(venue);
-await startWatcher("Marketplace", 2591);
-await startWatcher("Fan's phone", 2592);
-console.log(
-  `Watchers: ${running.map(({ watcher }) => watcher.name).join(", ")}`,
-);
-
 try {
+  await stack.startWatcher("Marketplace", 2591);
+  await stack.startWatcher("Fan's phone", 2592);
+  console.log(
+    `Watchers: ${stack.watchers.map((watcher) => watcher.name).join(", ")}`,
+  );
   const results = await runRestoreDemo(steps);
   console.log(`\n${formatResults(results)}`);
   process.exitCode = results.every((result) => result.match) ? 0 : 1;
 } finally {
-  const children = running.flatMap(({ child }) =>
-    child === undefined ? [] : [child],
-  );
-  await Promise.all(
-    children.map(async (child) => {
-      if (child.exitCode !== null) return;
-      const exited = once(child, "exit");
-      child.kill("SIGINT");
-      await exited;
-    }),
-  );
+  await stack.stop();
 }
