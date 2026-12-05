@@ -14,12 +14,10 @@
 // which the unit tests cover.
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { appendFile, mkdir, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { IdResolver } from "@atproto/identity";
 import { ConsumerStore } from "@trustlab/consumer";
 import {
@@ -48,67 +46,14 @@ import {
   ticketPayload,
   type Watcher,
 } from "../src/index.js";
+import { beat, bold, dim, resetStack, ROOT, run, waitFor } from "./shared.js";
 
-const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const OUT = join(ROOT, "demo-out", "restore");
 const STACK_LOG = join(OUT, "stack.log");
 const COMPOSE = ["compose", "-f", join(ROOT, "infra", "compose.yaml")];
 const PDS_CONTAINER = "trustlab-pds-1";
 const PDS_VOLUME = "trustlab_pds-data";
-const WAIT_MS = 30_000;
 const AUTO = process.argv.includes("--auto");
-const tty = process.stdout.isTTY;
-const bold = (text: string) => (tty ? `\x1b[1m${text}\x1b[0m` : text);
-const dim = (text: string) => (tty ? `\x1b[2m${text}\x1b[0m` : text);
-
-/**
- * Run a command in the repo root. Its output goes to `log` if given.
- *
- * @param command - The program.
- * @param args - Its arguments.
- * @param log - A file to append the output to.
- * @returns What it printed.
- * @throws If it exits with an error.
- */
-async function run(
-  command: string,
-  args: string[],
-  log?: string,
-): Promise<string> {
-  const child = spawn(command, args, {
-    cwd: ROOT,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-  child.stdout.on("data", (chunk: Buffer) => (output += String(chunk)));
-  child.stderr.on("data", (chunk: Buffer) => (output += String(chunk)));
-  const [code] = (await once(child, "close")) as [number | null];
-  if (log !== undefined) await appendFile(log, output);
-  if (code !== 0) {
-    throw new Error(
-      `${command} ${args.join(" ")} failed (exit ${code}):\n${output.slice(-2000)}`,
-    );
-  }
-  return output;
-}
-
-/**
- * Wait until a condition holds.
- *
- * @param done - Checked every 250 ms.
- * @param what - Said in the error.
- * @throws If it does not hold within 30 s.
- */
-async function waitFor(
-  done: () => Promise<boolean>,
-  what: string,
-): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
-  while (!(await done())) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await sleep(250);
-  }
-}
 
 /** A watcher this run asks, and its process when this run started it. */
 interface RunningWatcher {
@@ -122,16 +67,7 @@ await rm(OUT, { recursive: true, force: true });
 await mkdir(OUT, { recursive: true });
 console.log(bold("Backup-restore demo") + dim(`  (logs in ${OUT})`));
 console.log("Resetting the local AT network in Docker, as the harness does…");
-await run(
-  process.execPath,
-  [join(ROOT, "infra", "scripts", "stack.mjs"), "reset"],
-  STACK_LOG,
-);
-await run(
-  process.execPath,
-  [join(ROOT, "infra", "scripts", "stack.mjs"), "up"],
-  STACK_LOG,
-);
+await resetStack(STACK_LOG);
 const env: LocalEnv = loadLocalEnv();
 let session: PublisherSession = await login(env);
 
@@ -313,19 +249,7 @@ async function withPdsStopped(script: string): Promise<void> {
 
 const steps: RestoreSteps = {
   say: (line) => console.log(line),
-  async beat(title) {
-    console.log(`\n${bold(`== ${title}`)}`);
-    if (AUTO) {
-      await sleep(1500);
-      return;
-    }
-    const prompt = createInterface({
-      input: process.stdin,
-      output: process.stdout,
-    });
-    await prompt.question(dim("   press Enter "));
-    prompt.close();
-  },
+  beat: (title) => beat(title, AUTO),
   async sell(tickets, seed) {
     const sold: Published[] = [];
     for (const ticket of tickets) {

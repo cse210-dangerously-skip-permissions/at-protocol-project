@@ -18,3 +18,9 @@
 !tools/
 !tools/*/
 !tools/*/package.json
+!tools/demo/src/
+!tools/demo/src/**
+!tools/demo/scripts/
+!tools/demo/scripts/**
+!tools/demo/attack/
+!tools/demo/attack/**

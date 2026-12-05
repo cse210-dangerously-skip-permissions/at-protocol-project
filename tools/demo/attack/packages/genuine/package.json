@@ -1,0 +1,11 @@
+{
+  "name": "safe-merge",
+  "version": "1.0.1",
+  "description": "Merge two settings objects (a package for the trustlab attack demo)",
+  "type": "module",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "scripts": {
+    "postinstall": "node postinstall.js"
+  }
+}

@@ -1,6 +1,6 @@
 # @trustlab/demo
 
-Demos that run the project's backbone end to end against the local stack, for the final presentation.
+Two demos that run the backbone end to end against the local stack, for the final presentation: an accident (a backup restore) and an attack (a swapped package build).
 
 - **Team:** Foundation
 - **System:** Contracts & Integration (CTR)
@@ -39,6 +39,41 @@ Logs, the watchers' databases, and the PDS backup go to `demo-out/restore/`, whi
 - **A watcher misses what happens while it reconnects.** The witness has no saved cursor yet (#78), so after each PDS restart the demo publishes a heartbeat on a separate stream until every watcher has stored one, and only then continues. The audit never reads that stream.
 - **The long-running consumer does not handle a restore yet.** It reports `unknown` (`stale`) instead of a rollback (#199), so the demo audits with a fresh consumer.
 
+## Attack demo
+
+```sh
+npm run demo:attack                  # pauses for Enter between beats
+npm run demo:attack -- --auto        # no pauses
+```
+
+A package maintainer's account is compromised, and the build of a release it already published is swapped for a malicious one. The run resets the local Docker stack first, builds the demo image, and removes its own containers and network at the end.
+
+| Beat                            | What really happens                                                                                                                                                                                                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The maintainer publishes        | Three releases go into the `packages` stream; `safe-merge` 1.0.1 carries the sha256 of its real tarball, which the artifact store serves. The watcher stores each head.                                                                                                                          |
+| Two fresh machines install      | Both install the real build. One is the plain installer, the other also asks the watcher.                                                                                                                                                                                                        |
+| The account is compromised      | The artifact store gets a malicious tarball under the same name, and release #3 is rewritten with its checksum in one signed commit, links intact. The watcher stores the new head too.                                                                                                          |
+| Two more fresh machines install | The plain installer verifies the signature and the checksum, both pass, and real `npm install` runs the malicious postinstall, which posts the machine's fake secrets to `evil.example`. The watched installer sees that the watcher holds a different signed #3 and refuses before downloading. |
+| Meanwhile, on evil.example      | The attacker's container prints what it received: only the plain machine's secrets.                                                                                                                                                                                                              |
+
+It checks six outcomes (both install before the swap, nothing stolen before it, the plain installer installs after it and its secrets arrive, the watched one refuses and nothing arrives from it) and exits 1 if any fails.
+
+### What is real, and how it is contained
+
+Every machine is a fresh container running the demo installer (`scripts/get.ts`): it rebuilds the maintainer's stream from a verified `getRepo` snapshot, checks the tarball against the signed checksum, and lets real `npm install --offline` run the package's scripts. The malicious build (`attack/packages/malicious`) reads the container's environment and its project's `.env`, and posts them over HTTP, as a real credential stealer would.
+
+- **No internet.** The victims, the artifact store, and the attacker share an internal Docker network, which has no route out; the PDS, the PLC directory, and the witness are joined to it for the run. Before any machine runs, the demo checks that a container on it cannot reach the public npm registry, and stops if it can.
+- **`evil.example` exists only on that network**, as a name for the attacker's container. The `.example` domain is reserved and resolves nowhere else.
+- **The malicious build does nothing outside the sandbox.** It returns at once unless `DEMO_SANDBOX=1`, which only the victim containers set.
+- **Hardened victims:** a read-only filesystem except a scratch `tmpfs`, all Linux capabilities dropped, `no-new-privileges`, the image's non-root user, and memory, CPU, and process limits. No host folder is mounted into them.
+- **Only fake secrets**, each marked `demo` or `not_a_real` in its value. The victims never see `.env.local`; the installer reads the DID and URLs from variables the demo passes in.
+
+### What to say honestly
+
+- **The public npm registry refuses to overwrite a published version**, so this exact swap would not work on npmjs.com. npm gets that guarantee by being a trusted central registry; the witness gives it without trusting the registry, which matters for self-hosted registries, mirrors, git tags, and publishing on AT.
+- **Watchers do not stop a brand-new malicious version.** A signed 1.0.2 extends what they saw, so it is accepted (ADR-003: a lie told from the start).
+- **One watcher here.** The restore demo shows several; this one is about the plain and watched installers.
+
 ## Code
 
 | Path                      | What                                                                                           |
@@ -47,7 +82,13 @@ Logs, the watchers' databases, and the PDS backup go to `demo-out/restore/`, whi
 | `src/restore.ts`          | `runRestoreDemo`: the beats and the checks, with every side effect passed in as `RestoreSteps` |
 | `src/report.ts`           | Plain-language verdicts and the aligned audit lines                                            |
 | `src/tickets.ts`          | The tickets and how they map onto the release payload                                          |
-| `scripts/restore.ts`      | The wiring: Docker, the witness processes, the publisher, the snapshot                         |
-| `scripts/tmux-restore.sh` | The recording layout                                                                           |
+| `src/install.ts`          | `runInstall`: the installer's checks, with every side effect passed in as `InstallDeps`        |
+| `src/release.ts`          | Finding a release, and whether it was withdrawn, in a maintainer's stream                      |
+| `scripts/restore.ts`      | The restore demo's wiring: Docker, the witness processes, the publisher, the snapshot          |
+| `scripts/tmux-restore.sh` | The restore demo's recording layout                                                            |
+| `scripts/attack.ts`       | The attack demo's wiring: the image, the internal network, the containers, the swap            |
+| `scripts/get.ts`          | The installer the victim containers run                                                        |
+| `scripts/shared.ts`       | Helpers both demos use                                                                         |
+| `attack/`                 | The image, the artifact store and attacker servers, and the two builds of `safe-merge`         |
 
 The unit tests cover `src/` with fakes and the real auditor. `scripts/` is wiring that only runs against the stack, like `infra/scripts/`, so it sits outside the coverage folder; it is type-checked and linted with the rest.
