@@ -20,6 +20,7 @@
     "services/*/src",
     "tools/*/src",
     "tools/*/spikes",
+    "tools/*/scripts",
     "tests",
     "e2e",
     "playwright.config.ts",

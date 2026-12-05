@@ -20,6 +20,7 @@ npm workspaces. Import other packages as `@trustlab/<name>` through their `src/i
 | `services/witness`   | Trust      | Stub                                                          |
 | `tools/cli`          | Foundation | Stub                                                          |
 | `tools/harness`      | Trust      | Stub                                                          |
+| `tools/demo`         | Foundation | Presentation demos against the stack (`npm run demo:restore`) |
 
 Each package README has the details; read it before editing that package.
 

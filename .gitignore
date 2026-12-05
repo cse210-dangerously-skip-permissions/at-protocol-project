@@ -12,3 +12,4 @@ test-results/
 !/results/superseded.json
 consumer.db*
 witness.db*
+demo-out/
