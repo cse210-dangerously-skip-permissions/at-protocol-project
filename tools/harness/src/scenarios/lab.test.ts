@@ -9,7 +9,8 @@ import { fetchSnapshot, planRebuild, SnapshotError } from "@trustlab/recovery";
 import { startWitness } from "@trustlab/witness";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { RunContext } from "../runner.js";
-import { type Lab, labScenario } from "./lab.js";
+import { openBaselineLab } from "./baseline-lab.js";
+import { type Lab, labScenario, type OpenLab, WORKLOAD } from "./lab.js";
 
 const fakes = vi.hoisted(() => ({
   witnessStore: { list: vi.fn(), close: vi.fn() },
@@ -45,6 +46,7 @@ vi.mock("@trustlab/recovery", async (importOriginal) => ({
   fetchSnapshot: vi.fn(),
   planRebuild: vi.fn(),
 }));
+vi.mock("./baseline-lab.js", () => ({ openBaselineLab: vi.fn() }));
 vi.mock("@trustlab/witness", () => ({
   CheckpointStore: vi.fn(function () {
     return fakes.witnessStore;
@@ -183,16 +185,35 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-test("S0 and S1 wait for the baseline adapters, and A0 and A1 can run", async () => {
+test("every configuration can run", async () => {
   const scenario = labScenario({
     name: "example",
     expected: { S0: accepted, S1: accepted, A0: accepted, A1: accepted },
     steps: async () => {},
   });
-  expect(await scenario.unavailable?.("S0")).toContain("#84");
-  expect(await scenario.unavailable?.("S1")).toMatch(/#84.*#85/);
-  expect(await scenario.unavailable?.("A0")).toBeUndefined();
-  expect(await scenario.unavailable?.("A1")).toBeUndefined();
+  for (const config of ["S0", "S1", "A0", "A1"] as const) {
+    expect(await scenario.unavailable?.(config)).toBeUndefined();
+  }
+});
+
+test("S0 and S1 run the steps on a baseline lab, without the AT stack", async () => {
+  const outcome = { verdict: accepted };
+  const lab = {
+    audit: vi.fn(async () => outcome),
+    close: vi.fn(async () => {}),
+  } as unknown as OpenLab;
+  vi.mocked(openBaselineLab).mockResolvedValue(lab);
+  const steps = vi.fn(async () => {});
+
+  expect(await runSteps(steps, "S0")).toBe(outcome);
+  expect(await runSteps(steps, "S1")).toBe(outcome);
+  expect(vi.mocked(openBaselineLab).mock.calls).toEqual([
+    [WORKLOAD, false],
+    [WORKLOAD, true],
+  ]);
+  expect(steps).toHaveBeenCalledWith(lab);
+  expect(lab.close).toHaveBeenCalledTimes(2);
+  expect(loadLocalEnv).not.toHaveBeenCalled();
 });
 
 test("a scenario that cuts the PDS is skipped when the fault tool is missing", async () => {
@@ -208,6 +229,10 @@ test("a scenario that cuts the PDS is skipped when the fault tool is missing", a
   expect(await scenario.unavailable?.("A1")).toMatch(
     /cut needs the fault tool \(#56\).*fault\.mjs is missing/,
   );
+  // S0 stops its own server instead, so it never looks for the tool.
+  vi.mocked(access).mockClear();
+  expect(await scenario.unavailable?.("S1")).toBeUndefined();
+  expect(access).not.toHaveBeenCalled();
 });
 
 test("A0 audits a fresh view of the snapshot with no witness", async () => {
