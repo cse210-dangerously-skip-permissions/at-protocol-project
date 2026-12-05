@@ -9,6 +9,7 @@ import { runPublish } from "@trustlab/publisher";
 import { crashRecovery } from "./scenarios/crash-recovery.js";
 import { recoveryMeasurements } from "./scenarios/recovery-measurements.js";
 import { suite } from "./scenarios/index.js";
+import { publishDuringRebuild } from "./scenarios/publish-during-rebuild.js";
 
 const configs = ["A0", "A1", "S0", "S1"] as const;
 
@@ -84,12 +85,14 @@ const scenarios: Scenario[] = [
   },
   crashRecovery,
   ...recoveryMeasurements,
+  publishDuringRebuild,
   ...suite,
 ];
 
 /**
- * Every scenario the runner knows: smoke, crash recovery and the recovery
- * measurements, then the suite in ADR-007's order.
+ * Every scenario the runner knows: smoke, the recovery checks (crash
+ * recovery, the recovery measurements, and publish during rebuild), then the
+ * suite in ADR-007's order.
  *
  * @returns The scenarios.
  */

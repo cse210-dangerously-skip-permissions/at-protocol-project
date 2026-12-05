@@ -63,6 +63,20 @@ export async function fetchLatestRev(
   }
 }
 
+/** What `startConsumer` takes: the feed's options, plus two for callers that watch a start. */
+export interface ConsumerOptions extends Omit<
+  FirehoseOptions,
+  "rebuild" | "rebuildAtStart" | "latestRev"
+> {
+  /**
+   * Called after each rebuild from a snapshot, before any held commit is
+   * applied: the view then holds exactly the snapshot.
+   */
+  onRebuild?: (rebuilt: { did: string; rev: string }) => void;
+  /** Abort to give up on a start that has not finished. It then rejects. */
+  signal?: AbortSignal;
+}
+
 /**
  * Start the consumer so it catches up on its own after downtime.
  *
@@ -84,25 +98,41 @@ export async function fetchLatestRev(
  * Only the publisher in `.env.local` is rebuilt, which is also all
  * `allowlistFromEnv` allows.
  *
- * @param opts - Environment, store, allowlist, and an optional callback.
+ * @param opts - Environment, store, allowlist, and optional callbacks.
  * @returns A handle to stop the subscription, once the feed is live.
  * @throws SnapshotError if a needed startup rebuild fails.
+ * @throws Error if `signal` is aborted before the feed is live.
  */
 export async function startConsumer(
-  opts: Omit<FirehoseOptions, "rebuild" | "rebuildAtStart" | "latestRev">,
+  opts: ConsumerOptions,
 ): Promise<RunningFirehose> {
-  const { env, store } = opts;
+  const { onRebuild, signal, ...feed } = opts;
+  const { env, store } = feed;
   const firehose = startFirehose({
-    ...opts,
-    rebuild: () => rebuildFromSnapshot(env, store),
+    ...feed,
+    rebuild: async () => {
+      const rebuilt = await rebuildFromSnapshot(env, store);
+      onRebuild?.(rebuilt);
+      return rebuilt;
+    },
     rebuildAtStart: store.getCheckpoint().cursor === null,
     latestRev: (did) => fetchLatestRev(env, did),
   });
+  // Stopping the feed ends a cutover that is still waiting or retrying.
+  const abort = () => void firehose.stop();
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
   try {
     await firehose.ready;
   } catch (error) {
     await firehose.stop();
     throw error;
+  } finally {
+    signal?.removeEventListener("abort", abort);
+  }
+  if (signal?.aborted) {
+    await firehose.stop();
+    throw new Error("the consumer start was aborted");
   }
   return firehose;
 }
