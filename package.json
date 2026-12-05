@@ -30,6 +30,8 @@
     "gate": "tsx tools/harness/src/gate.ts",
     "harness": "tsx tools/harness/src/cli.ts",
     "harness:report": "tsx tools/harness/src/report-cli.ts",
+    "demo:restore": "tsx tools/demo/scripts/restore.ts",
+    "demo:restore:tmux": "bash tools/demo/scripts/tmux-restore.sh",
     "consume": "tsx services/consumer/src/main.ts",
     "witness": "tsx services/witness/src/main.ts",
     "format": "prettier --write .",
