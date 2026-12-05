@@ -37,6 +37,21 @@ npm run harness -- --scenario crash-recovery --runs 3
 
 `src/scenarios/crash-recovery.ts` (#52, story #19) runs `services/consumer/src/main.ts` as its own process on a temporary database file. It waits 1 s for the consumer's feed to open, starts publishing 10 events, and kills the consumer with SIGKILL as soon as its view holds one of them, so the kill always lands mid-stream: the consumer has a checkpoint and more commits are on their way. If the consumer exited by itself instead of by the SIGKILL, the run stops. It then publishes 10 more, restarts the consumer on the same file with no wait (it resumes from its cursor), and polls the view every 5 ms for up to 15 s until it has caught up. Then it compares the view's seq and CID pairs with what `runPublish` returned. SIGKILL skips the clean shutdown, so only the per-commit transaction keeps the view and checkpoint in step. A consumer that stores nothing within 15 s stops the run. A run reports `missing` and `extra` (both must be 0, or the table says `mismatch`), `atKill` (events in the view right after the kill), and `timingsMs.restart`. There is no duplicate count: the view's key is `(did, stream, seq)`, so it can't hold an event twice, and the store skips a replayed commit by its cursor, so a commit applied twice would leave nothing in the view to count. It has no verdict and does not use the witness, so `--config` changes nothing. `runCrashRecovery(env, { stream, seed })` runs the same steps on any stream; `e2e/consumer-recovery.spec.ts` uses it with a fresh one.
 
+## Recovery measurements
+
+```sh
+npm run harness -- --scenario recovery-100,recovery-2000
+```
+
+`src/scenarios/recovery-measurements.ts` (#94) measures how long a consumer takes to recover at two workload sizes, 100 and 2,000 events. A crash leaves a consumer in one of two states, and one run takes ten samples of each:
+
+- **The database is gone** (`recovery`). The run publishes the workload once, then ten times over gives a fresh in-memory view to `rebuildFromSnapshot`: fetch the repo, verify it, and write the view. This is the rebuild time ADR-007 predicts.
+- **The database survived** (`restart`). Ten times over, on a fresh stream each, it runs the crash-recovery steps with half the events before the SIGKILL and half while the consumer is down, so the restart replays half the workload from its cursor. The time includes starting the consumer process.
+
+Every sample should meet a repo of the same size: a snapshot is the whole repo, and the consumer audits every stream of a repo on each commit, so events left by one sample would slow the next. The rebuilds are therefore taken first, while the repo holds exactly the workload, and after them, and after each restart sample, that sample's stream is cut back to one event (`clearStream`).
+
+A row has `recoveryP50`, `recoveryP95`, `restartP50`, and `restartP95` in `timingsMs` (the 95th percentile is by nearest rank, so with ten samples it is the slowest), and `events`, `samples`, `missing`, and `extra` in `counts`. `missing` and `extra` add up every recovered view against what was published, and both must be 0 or the table says `mismatch`. There is no duplicate count, for the reason `ViewDiff` gives. The 2,000-event run publishes about 22,000 events and takes around seven minutes. Both run in A0 or A1 only.
+
 ## Scenario suite
 
 ```sh

@@ -69,6 +69,24 @@ export function diffView(
   };
 }
 
+/** What `runCrashRecovery` takes. */
+export interface CrashRecoveryOptions {
+  /** The stream to publish to. It must have no events yet. */
+  stream: string;
+  /** The workload seed. */
+  seed: number;
+  /**
+   * Events published before the kill, and again while the consumer is down.
+   * Defaults to 10, as #52 asks. The recovery measurements (#94) raise it.
+   */
+  batch?: number;
+  /**
+   * How long the restarted consumer gets to catch up. Defaults to 15 s,
+   * which is enough for the default batch.
+   */
+  catchUpTimeoutMs?: number;
+}
+
 /** What `runCrashRecovery` measured. */
 export interface CrashRecoveryResult extends ViewDiff {
   /** Events published in total. */
@@ -93,7 +111,8 @@ export interface CrashRecoveryResult extends ViewDiff {
  * transaction keeps the view and the checkpoint in step.
  *
  * @param env - The variables from `.env.local`.
- * @param opts - The stream to publish to and the workload seed.
+ * @param opts - The stream, the workload seed, and optionally the batch
+ *   size and how long the restart may take.
  * @returns The counts. A view that never catches up is reported as missing
  *   events, not thrown.
  * @throws If the first consumer stores no event within
@@ -102,8 +121,10 @@ export interface CrashRecoveryResult extends ViewDiff {
  */
 export async function runCrashRecovery(
   env: LocalEnv,
-  opts: { stream: string; seed: number },
+  opts: CrashRecoveryOptions,
 ): Promise<CrashRecoveryResult> {
+  const batch = opts.batch ?? BATCH;
+  const catchUpTimeoutMs = opts.catchUpTimeoutMs ?? CATCH_UP_TIMEOUT_MS;
   const session = await login(env);
   const dir = await mkdtemp(join(tmpdir(), "crash-recovery-"));
   const db = join(dir, "consumer.db");
@@ -115,7 +136,11 @@ export async function runCrashRecovery(
       store.close();
     }
   };
-  const publish = () => runPublish({ ...opts, count: BATCH }, { session });
+  const publish = () =>
+    runPublish(
+      { stream: opts.stream, seed: opts.seed, count: batch },
+      { session },
+    );
   /** Wait for the first stored event, SIGKILL the consumer, and count the view. */
   const killMidStream = async (consumer: RunningConsumer): Promise<number> => {
     const deadline = Date.now() + FIRST_EVENT_TIMEOUT_MS;
@@ -148,7 +173,7 @@ export async function runCrashRecovery(
     const restart = performance.now();
     // No wait: the restart resumes from its cursor, so it replays what it missed.
     consumer = await startConsumerProcess(db, { waitForFeed: false });
-    const deadline = Date.now() + CATCH_UP_TIMEOUT_MS;
+    const deadline = Date.now() + catchUpTimeoutMs;
     while (
       readView().length < published.length &&
       Date.now() < deadline &&
