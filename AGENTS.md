@@ -71,4 +71,6 @@ CI runs `lint`, `format:check`, `codegen:check`, `typecheck`, `test:coverage`, a
 
 ## PRs
 
+Demo work (stage 2) goes to the `demo` branch: branch from `demo` and open the PR against it, not `main`. CI (`test`, `integration`, `build`) must pass there; no approval is required, so run the checks above before pushing.
+
 Branch `yourname/topic`, one responsibility per PR, title `type: summary` (feat, fix, docs, test, refactor, chore, ci), squash merge, reviewed by a non-author. Tick "AI-assisted: yes" in the PR template.

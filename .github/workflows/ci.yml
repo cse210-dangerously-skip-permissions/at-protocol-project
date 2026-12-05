@@ -24,7 +24,10 @@ jobs:
       - run: npm run test:coverage
 
   integration:
-    if: github.base_ref == 'main' || github.ref == 'refs/heads/main'
+    # main and the demo branch (stage 2, where demo work merges) both get the Docker job.
+    if: >-
+      github.base_ref == 'main' || github.ref == 'refs/heads/main' ||
+      github.base_ref == 'demo' || github.ref == 'refs/heads/demo'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
