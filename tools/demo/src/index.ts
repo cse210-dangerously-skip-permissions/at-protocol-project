@@ -34,3 +34,17 @@ export {
   runRestoreDemo,
   walletLines,
 } from "./restore.js";
+export {
+  findRelease,
+  PACKAGE_STREAM,
+  parseSpec,
+  type Release,
+} from "./release.js";
+export {
+  type InstallDeps,
+  type InstallOutcome,
+  type RefusalReason,
+  runInstall,
+  sha256,
+  shortSum,
+} from "./install.js";

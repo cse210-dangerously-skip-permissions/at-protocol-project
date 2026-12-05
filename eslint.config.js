@@ -33,6 +33,19 @@ export default defineConfig([
     },
   },
   {
+    // The attack demo's servers and its two package builds run in plain Node.
+    files: ["tools/demo/attack/**/*.{js,mjs}"],
+    languageOptions: {
+      globals: {
+        AbortSignal: "readonly",
+        console: "readonly",
+        fetch: "readonly",
+        process: "readonly",
+        URL: "readonly",
+      },
+    },
+  },
+  {
     files: ["scripts/**/*.mjs"],
     languageOptions: {
       globals: { console: "readonly", process: "readonly" },
