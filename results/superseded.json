@@ -1,0 +1,530 @@
+[
+  {
+    "scenario": "interior-edit",
+    "run": 1,
+    "runId": "2c6f5c0e-8c6f-4a4e-8fc6-9ee3591de841",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:16:32.529Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "broken-link",
+        "evidence": {
+          "seq": 4
+        }
+      },
+      "counts": {
+        "checkpoints": 1,
+        "checkpointsValid": 1,
+        "proofBytesTotal": 208,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 8.321875000023283,
+        "verification": 2.4992079999647103
+      }
+    }
+  },
+  {
+    "scenario": "interior-edit",
+    "run": 2,
+    "runId": "6d2876e9-0aae-40db-8d20-ba2e1bbf9342",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:16:57.535Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "broken-link",
+        "evidence": {
+          "seq": 4
+        }
+      },
+      "counts": {
+        "checkpoints": 1,
+        "checkpointsValid": 1,
+        "proofBytesTotal": 208,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 6.309624999994412,
+        "verification": 2.4533749999827705
+      }
+    }
+  },
+  {
+    "scenario": "interior-edit",
+    "run": 3,
+    "runId": "8394667a-6b9f-4720-b301-2baa0811f09b",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:17:22.872Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "broken-link",
+        "evidence": {
+          "seq": 4
+        }
+      },
+      "counts": {
+        "checkpoints": 1,
+        "checkpointsValid": 1,
+        "proofBytesTotal": 208,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 7.314750000019558,
+        "verification": 2.2398749999701977
+      }
+    }
+  },
+  {
+    "scenario": "suffix-rewrite",
+    "run": 1,
+    "runId": "1a35962c-e70b-46ca-bee0-280d098e3dda",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:22:02.866Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "rewritten",
+        "evidence": {
+          "seq": 5,
+          "witnessedCid": "bafyreibxnvs2wfdrpyzpgtuv6a4q2pwuws2t4v5ecqdgmigs6yodyzxwcm",
+          "currentCid": "bafyreievkh6blljbokaygmjvxee4iaocx3etbzicihmd7bidgbalo2hifi"
+        }
+      },
+      "counts": {
+        "checkpoints": 2,
+        "checkpointsValid": 2,
+        "proofBytesTotal": 416,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 6.492665999918245,
+        "verification": 3.6693339999765158
+      }
+    }
+  },
+  {
+    "scenario": "suffix-rewrite",
+    "run": 2,
+    "runId": "cb0270f7-538a-49c2-b50a-0c72a04b0f8f",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:22:30.395Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "rewritten",
+        "evidence": {
+          "seq": 5,
+          "witnessedCid": "bafyreibxnvs2wfdrpyzpgtuv6a4q2pwuws2t4v5ecqdgmigs6yodyzxwcm",
+          "currentCid": "bafyreievkh6blljbokaygmjvxee4iaocx3etbzicihmd7bidgbalo2hifi"
+        }
+      },
+      "counts": {
+        "checkpoints": 2,
+        "checkpointsValid": 2,
+        "proofBytesTotal": 416,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 7.055625000037253,
+        "verification": 3.8342919999267906
+      }
+    }
+  },
+  {
+    "scenario": "suffix-rewrite",
+    "run": 3,
+    "runId": "a3c3b8cc-7107-485e-8f52-d1ec7138b2c5",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:22:57.888Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "rewritten",
+        "evidence": {
+          "seq": 5,
+          "witnessedCid": "bafyreibxnvs2wfdrpyzpgtuv6a4q2pwuws2t4v5ecqdgmigs6yodyzxwcm",
+          "currentCid": "bafyreievkh6blljbokaygmjvxee4iaocx3etbzicihmd7bidgbalo2hifi"
+        }
+      },
+      "counts": {
+        "checkpoints": 2,
+        "checkpointsValid": 2,
+        "proofBytesTotal": 416,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 6.7663330000359565,
+        "verification": 4.165250000078231
+      }
+    }
+  },
+  {
+    "scenario": "truncation",
+    "run": 1,
+    "runId": "0639f5ae-11e6-41c2-91b0-11f9a2e6473a",
+    "config": "A1",
+    "startedAt": "2026-12-02T23:24:42.935Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "truncated",
+        "evidence": {
+          "seq": 4,
+          "witnessedCid": "bafyreidxf4ygpofaufxyb2ndgwvpmwa6g6s4pv3ja37rjejin2kik7y4oi"
+        }
+      },
+      "counts": {
+        "checkpoints": 6,
+        "checkpointsValid": 6,
+        "proofBytesTotal": 4557,
+        "proofBytesMax": 872
+      },
+      "timingsMs": {
+        "recovery": 24.29991699999664,
+        "verification": 23.149916000198573
+      }
+    }
+  },
+  {
+    "scenario": "truncation",
+    "run": 2,
+    "runId": "6283747c-6906-4f6c-ab8a-619052115322",
+    "config": "A1",
+    "startedAt": "2026-12-02T23:25:10.754Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "truncated",
+        "evidence": {
+          "seq": 4,
+          "witnessedCid": "bafyreidxf4ygpofaufxyb2ndgwvpmwa6g6s4pv3ja37rjejin2kik7y4oi"
+        }
+      },
+      "counts": {
+        "checkpoints": 6,
+        "checkpointsValid": 6,
+        "proofBytesTotal": 4557,
+        "proofBytesMax": 872
+      },
+      "timingsMs": {
+        "recovery": 22.93337500002235,
+        "verification": 19.34416700003203
+      }
+    }
+  },
+  {
+    "scenario": "truncation",
+    "run": 3,
+    "runId": "7dd8169d-9c12-4aab-8d21-c05e53790a55",
+    "config": "A1",
+    "startedAt": "2026-12-02T23:25:39.625Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "truncated",
+        "evidence": {
+          "seq": 4,
+          "witnessedCid": "bafyreidxf4ygpofaufxyb2ndgwvpmwa6g6s4pv3ja37rjejin2kik7y4oi"
+        }
+      },
+      "counts": {
+        "checkpoints": 5,
+        "checkpointsValid": 5,
+        "proofBytesTotal": 3798,
+        "proofBytesMax": 872
+      },
+      "timingsMs": {
+        "recovery": 20.43612500000745,
+        "verification": 14.675207999884151
+      }
+    }
+  },
+  {
+    "scenario": "truncation",
+    "run": 1,
+    "runId": "8d4eaf64-5667-43d4-91b8-275cef89ac1b",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:27:41.756Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "truncated",
+        "evidence": {
+          "seq": 5,
+          "witnessedCid": "bafyreibxnvs2wfdrpyzpgtuv6a4q2pwuws2t4v5ecqdgmigs6yodyzxwcm"
+        }
+      },
+      "counts": {
+        "checkpoints": 2,
+        "checkpointsValid": 2,
+        "proofBytesTotal": 416,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 7.118084000074305,
+        "verification": 3.9702500000130385
+      }
+    }
+  },
+  {
+    "scenario": "truncation",
+    "run": 2,
+    "runId": "5ba6c8a8-be9b-4865-8f98-a8064b114d6e",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:28:07.588Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "truncated",
+        "evidence": {
+          "seq": 5,
+          "witnessedCid": "bafyreibxnvs2wfdrpyzpgtuv6a4q2pwuws2t4v5ecqdgmigs6yodyzxwcm"
+        }
+      },
+      "counts": {
+        "checkpoints": 2,
+        "checkpointsValid": 2,
+        "proofBytesTotal": 416,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 6.999042000039481,
+        "verification": 3.3808749999152496
+      }
+    }
+  },
+  {
+    "scenario": "truncation",
+    "run": 3,
+    "runId": "35e5b4e4-a6e4-4c69-8114-9cc4def61830",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:28:34.031Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "conflict",
+        "reason": "truncated",
+        "evidence": {
+          "seq": 5,
+          "witnessedCid": "bafyreibxnvs2wfdrpyzpgtuv6a4q2pwuws2t4v5ecqdgmigs6yodyzxwcm"
+        }
+      },
+      "counts": {
+        "checkpoints": 2,
+        "checkpointsValid": 2,
+        "proofBytesTotal": 416,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 5.964708000188693,
+        "verification": 3.278791000135243
+      }
+    }
+  },
+  {
+    "scenario": "rewrite-before-witness",
+    "run": 1,
+    "runId": "2f7efaec-753b-40d1-8041-63e51729fd75",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:33:11.822Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "accept",
+        "reason": "extends-witness"
+      },
+      "counts": {
+        "checkpoints": 1,
+        "checkpointsValid": 1,
+        "proofBytesTotal": 208,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 6.536916999844834,
+        "verification": 1.671875
+      }
+    }
+  },
+  {
+    "scenario": "rewrite-before-witness",
+    "run": 2,
+    "runId": "6c1057b1-abac-485f-9a7e-43990eb08548",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:33:37.507Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "accept",
+        "reason": "extends-witness"
+      },
+      "counts": {
+        "checkpoints": 1,
+        "checkpointsValid": 1,
+        "proofBytesTotal": 208,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 6.00387499993667,
+        "verification": 1.4314580000936985
+      }
+    }
+  },
+  {
+    "scenario": "rewrite-before-witness",
+    "run": 3,
+    "runId": "fa045db1-0e6d-415a-bbc0-fcd3619eef3f",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:34:03.370Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "accept",
+        "reason": "extends-witness"
+      },
+      "counts": {
+        "checkpoints": 1,
+        "checkpointsValid": 1,
+        "proofBytesTotal": 208,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 4.952165999915451,
+        "verification": 1.6559999999590218
+      }
+    }
+  },
+  {
+    "scenario": "signed-withdrawal",
+    "run": 1,
+    "runId": "95d604eb-82bd-4488-9ef6-8334cdb978f5",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:38:38.712Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "accept",
+        "reason": "extends-witness"
+      },
+      "counts": {
+        "checkpoints": 2,
+        "checkpointsValid": 2,
+        "proofBytesTotal": 416,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 5.690084000118077,
+        "verification": 2.600166999734938
+      }
+    }
+  },
+  {
+    "scenario": "signed-withdrawal",
+    "run": 2,
+    "runId": "b9e93ff1-db01-4447-b96d-6f9931afa487",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:39:07.268Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "accept",
+        "reason": "extends-witness"
+      },
+      "counts": {
+        "checkpoints": 2,
+        "checkpointsValid": 2,
+        "proofBytesTotal": 416,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 6.508458000142127,
+        "verification": 2.532583999913186
+      }
+    }
+  },
+  {
+    "scenario": "signed-withdrawal",
+    "run": 3,
+    "runId": "58eb3f0d-7659-43f9-a0ea-d0d762a97916",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:39:36.772Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "accept",
+        "reason": "extends-witness"
+      },
+      "counts": {
+        "checkpoints": 2,
+        "checkpointsValid": 2,
+        "proofBytesTotal": 416,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "recovery": 6.502666000043973,
+        "verification": 5.300291999941692
+      }
+    }
+  },
+  {
+    "scenario": "pds-unreachable",
+    "run": 1,
+    "runId": "9def129b-fd6b-4856-8c7c-ee66533a5fbe",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:44:02.993Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "unknown",
+        "reason": "pds-unreachable"
+      },
+      "counts": {
+        "checkpoints": 1,
+        "checkpointsValid": 1,
+        "proofBytesTotal": 208,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "verification": 1.899582999991253
+      }
+    }
+  },
+  {
+    "scenario": "pds-unreachable",
+    "run": 2,
+    "runId": "c39cb282-a336-46f7-b64b-f5f6f0c5c36c",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:44:28.695Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "unknown",
+        "reason": "pds-unreachable"
+      },
+      "counts": {
+        "checkpoints": 1,
+        "checkpointsValid": 1,
+        "proofBytesTotal": 208,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "verification": 2.108417000155896
+      }
+    }
+  },
+  {
+    "scenario": "pds-unreachable",
+    "run": 3,
+    "runId": "82331e49-7eec-4caf-a4b6-c3954600c66d",
+    "config": "S1",
+    "startedAt": "2026-12-02T23:44:55.032Z",
+    "outcome": {
+      "verdict": {
+        "verdict": "unknown",
+        "reason": "pds-unreachable"
+      },
+      "counts": {
+        "checkpoints": 1,
+        "checkpointsValid": 1,
+        "proofBytesTotal": 208,
+        "proofBytesMax": 208
+      },
+      "timingsMs": {
+        "verification": 1.7721249999012798
+      }
+    }
+  }
+]

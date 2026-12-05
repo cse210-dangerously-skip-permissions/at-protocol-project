@@ -28,6 +28,7 @@
     "codegen": "node scripts/codegen.mjs",
     "codegen:check": "node scripts/codegen.mjs --check",
     "harness": "tsx tools/harness/src/cli.ts",
+    "harness:report": "tsx tools/harness/src/report-cli.ts",
     "consume": "tsx services/consumer/src/main.ts",
     "witness": "tsx services/witness/src/main.ts",
     "format": "prettier --write .",
