@@ -33,6 +33,7 @@
     "demo:attack": "tsx tools/demo/scripts/attack.ts",
     "demo:restore": "tsx tools/demo/scripts/restore.ts",
     "demo:restore:tmux": "bash tools/demo/scripts/tmux-restore.sh",
+    "demo:shop": "tsx tools/demo/scripts/shop.ts",
     "consume": "tsx services/consumer/src/main.ts",
     "witness": "tsx services/witness/src/main.ts",
     "format": "prettier --write .",
