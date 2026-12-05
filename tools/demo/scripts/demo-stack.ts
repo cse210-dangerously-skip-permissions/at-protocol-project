@@ -71,7 +71,13 @@ export class DemoStack {
     public session: PublisherSession,
     readonly out: string,
     readonly log: string,
-  ) {}
+  ) {
+    // If the demo ends in any way, a crash included, stop the witness
+    // processes it started, so none is left holding its port.
+    process.once("exit", () => {
+      for (const { child } of this.running) child?.kill();
+    });
+  }
 
   /**
    * Reset the stack, as the harness does, log in, and wait for the Compose
@@ -89,6 +95,7 @@ export class DemoStack {
     const stack = new DemoStack(env, await login(env), out, log);
     stack.running.push({ watcher: VENUE });
     await stack.reachable(VENUE);
+    await stack.following([VENUE]);
     return stack;
   }
 
@@ -123,8 +130,19 @@ export class DemoStack {
    * @param port - Its API port.
    */
   async startWatcher(name: string, port: number): Promise<void> {
+    const watcher = { name, url: `http://127.0.0.1:${port}` };
+    const taken = await askWatcher(watcher, {
+      did: this.did,
+      stream: "health",
+    });
+    if (taken.checkpoints !== "unreachable") {
+      throw new Error(
+        `something already answers on port ${port}: a watcher from another demo run may still be running. Stop it, then try again.`,
+      );
+    }
     const file = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    const log = createWriteStream(join(this.out, `${file}.log`));
+    const logPath = join(this.out, `${file}.log`);
+    const log = createWriteStream(logPath);
     const child = spawn(
       join(ROOT, "node_modules", ".bin", "tsx"),
       ["services/witness/src/main.ts", "--db", join(this.out, `${file}.db`)],
@@ -136,9 +154,20 @@ export class DemoStack {
     );
     child.stdout.pipe(log);
     child.stderr.pipe(log);
-    const watcher = { name, url: `http://127.0.0.1:${port}` };
     this.running.push({ watcher, child });
-    await this.reachable(watcher);
+    const exited = once(child, "exit").then(([code]) => ({ code }));
+    const ready = this.reachable(watcher).then(async () => {
+      await this.following([watcher]);
+      return "ready" as const;
+    });
+    // If the process dies first, `ready` keeps waiting until it times out.
+    ready.catch(() => undefined);
+    const first = await Promise.race([ready, exited]);
+    if (first !== "ready") {
+      throw new Error(
+        `${name} exited (code ${String(first.code)}) before it was ready; see ${logPath}`,
+      );
+    }
   }
 
   /**
@@ -180,22 +209,25 @@ export class DemoStack {
   }
 
   /**
-   * After a PDS restart, wait until every watcher follows the PDS again. A
-   * witness without a saved cursor misses whatever is published while it
-   * reconnects (#78), so this publishes a heartbeat on its own stream, which
-   * no demo audit reads, until each watcher has stored one.
+   * Wait until each watcher follows the PDS: after it starts, and after a PDS
+   * restart. Answering on its API is not enough, since its firehose
+   * subscription can connect a moment later, and a witness without a saved
+   * cursor misses whatever is published before then (#78). So this
+   * publishes a heartbeat on its own stream, which no demo audit reads,
+   * until each watcher has stored one.
    *
+   * @param watchers - The watchers to wait for; every watcher by default.
    * @returns How many heartbeats it took.
-   * @throws If a watcher has not reconnected within 120 s.
+   * @throws If a watcher does not follow the PDS within 120 s.
    */
-  async watchersBack(): Promise<number> {
+  async following(watchers: Watcher[] = this.watchers): Promise<number> {
     const deadline = Date.now() + 120_000;
-    let missing = this.watchers;
+    let missing = watchers;
     let sent = 0;
     while (missing.length > 0) {
       if (Date.now() > deadline) {
         throw new Error(
-          `${missing.map((w) => w.name).join(", ")} did not reconnect to the PDS`,
+          `${missing.map((w) => w.name).join(", ")} did not follow the PDS`,
         );
       }
       this.heartbeats += 1;
@@ -271,7 +303,7 @@ export class DemoStack {
         "the PDS to be healthy",
       );
       this.session = await login(this.env);
-      return await this.watchersBack();
+      return await this.following();
     } finally {
       this.pdsDown = false;
     }
