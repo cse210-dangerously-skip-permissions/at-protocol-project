@@ -125,3 +125,19 @@ Before a mismatch counts against the hypothesis, rule out a harness bug: rerun t
 - #97 records every measurement above for all three runs and keeps failed runs in the table.
 - #98 compares each prediction with its result, including the overhead ranges, and reports the AT claim even if the result is negative.
 - The DID-only onboarding comparison has no ticket. Unless one is added, #98 describes it qualitatively and the results do not claim a measured onboarding advantage.
+
+## Amendment (2026-12-05): the backup-restore demo
+
+A demo scenario outside the #97 suite, predicted before its recorded runs. One exploratory run on 2026-12-05 (a manual spike of a real PDS backup and restore) came first, and its two audits matched the predictions below. The recorded runs use `npm run demo:restore`.
+
+The publisher is a ticket seller. Tickets ride in the release payload the contract defines (ADR-004): the show and seat in `name`, `ticket` in `version`, and a hash of the holder in `checksum`. Three watchers run from the start: the Compose witness and two more witness processes. The verdicts follow ADR-003's rules; the multi-watcher policy is ADR-003's 2026-12-05 amendment.
+
+| Step | What happens                                                                | Predicted verdict, every watcher and combined                                                                                                      |
+| ---- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Sell tickets #1–#4, then refund #2 with a signed withdrawal (#5)            | `accept` (`extends-witness`)                                                                                                                       |
+| 2    | Stop the PDS, back up its Docker volume, start it again                     | (no audit)                                                                                                                                         |
+| 3    | Sell #6 and #7                                                              | `accept` (`extends-witness`)                                                                                                                       |
+| 4    | Stop the PDS, restore the backup, start it again                            | `conflict` (`truncated`), evidence seq 6                                                                                                           |
+| 5    | A fourth watcher starts; the seller sells #6 and #7 again, to other holders | `conflict` (`rewritten`), evidence seq 6, from the three watchers that saw the first #6; the late watcher alone gives `accept` (`extends-witness`) |
+
+Every watcher reconnects to the restarted PDS on its own; the spike showed this for the Compose witness and a witness process. The long-running consumer (`npm run consume`) is not part of the prediction: in the spike it reported `unknown` (`stale`) after the restore, because its saved firehose cursor was ahead of the restored PDS and it refused the older snapshot. That gap is #199.
