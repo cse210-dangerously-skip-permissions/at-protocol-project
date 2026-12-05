@@ -18,6 +18,8 @@ export interface RunContext {
   config: (typeof configs)[number];
   run: number;
   runId: string;
+  /** Fresh stream for an audit scenario on an already seeded stack. */
+  stream?: string;
 }
 
 /** Measurements produced by one scenario. */

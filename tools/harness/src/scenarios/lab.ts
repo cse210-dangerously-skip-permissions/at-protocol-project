@@ -147,10 +147,11 @@ export function labScenario(definition: LabScenarioDefinition): Scenario {
       return undefined;
     },
     async run(ctx) {
+      const stream = ctx.stream ?? WORKLOAD.stream;
       const lab =
         ctx.config === "S0" || ctx.config === "S1"
-          ? await openBaselineLab(WORKLOAD, ctx.config === "S1")
-          : await openLab(loadLocalEnv(), ctx.config === "A1");
+          ? await openBaselineLab({ ...WORKLOAD, stream }, ctx.config === "S1")
+          : await openLab(loadLocalEnv(), ctx.config === "A1", stream);
       try {
         await definition.steps(lab);
         return await lab.audit();
@@ -189,11 +190,16 @@ export interface OpenLab extends Lab {
  *
  * @param env - The variables from `.env.local`.
  * @param withWitness - Whether `startWitness` starts one (A1) or not (A0).
+ * @param stream - The fresh stream for this run.
  * @returns The lab.
  */
-async function openLab(env: LocalEnv, withWitness: boolean): Promise<OpenLab> {
+async function openLab(
+  env: LocalEnv,
+  withWitness: boolean,
+  stream: string,
+): Promise<OpenLab> {
   const session: PublisherSession = await login(env);
-  const { stream, seed } = WORKLOAD;
+  const { seed } = WORKLOAD;
   let witness: { store: CheckpointStore; running: RunningWitness } | undefined;
   let startRev: string | undefined;
   let proxy: { child: ChildProcess; exited: Promise<void> } | undefined;
