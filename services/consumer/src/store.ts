@@ -258,11 +258,19 @@ export class ConsumerStore {
    * is older than the stored rev (revs are TIDs, which sort by time), so a
    * stale PDS cannot move the view backwards.
    *
+   * The streams in `keep` are the exception: their stored events, changes,
+   * and heads stay exactly as they are, and what the snapshot holds for them
+   * is not written. They are the streams with a recorded rollback, whose
+   * stored events are the evidence (#199). Every other stream follows the
+   * snapshot, so one rolled-back stream does not leave the rest of the repo
+   * behind.
+   *
    * @param did - The repo to replace.
    * @param rev - The snapshot's repo revision.
    * @param events - The events to store, such as `planRebuild` returns.
    * @param heads - The snapshot's head records; they replace the stored
    *   heads so the audit checks them.
+   * @param keep - Streams to leave exactly as stored.
    * @returns How many events were written.
    * @throws RangeError for a seq that is not a positive integer.
    * @throws Error for an event from another DID or an older `rev`.
@@ -272,6 +280,7 @@ export class ConsumerStore {
     rev: string,
     events: readonly StoredEvent[],
     heads: readonly HeadRecord[] = [],
+    keep: ReadonlySet<string> = new Set(),
   ): number {
     for (const event of events) {
       assertInteger("seq", event.seq, 1);
@@ -279,6 +288,12 @@ export class ConsumerStore {
         throw new Error(`cannot store an event from ${event.did} as ${did}`);
       }
     }
+    // Limits each delete below to the streams that are not kept.
+    const kept = [...keep];
+    const others =
+      kept.length === 0
+        ? ""
+        : ` AND stream NOT IN (${kept.map(() => "?").join(", ")})`;
 
     this.#db.exec("BEGIN IMMEDIATE");
     try {
@@ -291,20 +306,29 @@ export class ConsumerStore {
         );
       }
 
-      this.#db.prepare("DELETE FROM audit_changes WHERE did = ?").run(did);
-      this.#db.prepare("DELETE FROM audit_heads WHERE did = ?").run(did);
+      this.#db
+        .prepare(`DELETE FROM audit_changes WHERE did = ?${others}`)
+        .run(did, ...kept);
+      this.#db
+        .prepare(`DELETE FROM audit_heads WHERE did = ?${others}`)
+        .run(did, ...kept);
       const insertHead = this.#db.prepare(
         "INSERT INTO audit_heads VALUES (?,?,?)",
       );
       for (const head of heads) {
+        if (keep.has(head.stream)) continue;
         insertHead.run(did, head.stream, JSON.stringify(head));
       }
       this.#markVerified(did);
-      this.#db.prepare("DELETE FROM events WHERE did = ?").run(did);
+      this.#db
+        .prepare(`DELETE FROM events WHERE did = ?${others}`)
+        .run(did, ...kept);
       const insertEvent = this.#db.prepare(
         "INSERT INTO events (did, stream, seq, rkey, cid, record) VALUES (?, ?, ?, ?, ?, ?)",
       );
+      let written = 0;
       for (const event of events) {
+        if (keep.has(event.stream)) continue;
         insertEvent.run(
           event.did,
           event.stream,
@@ -313,6 +337,7 @@ export class ConsumerStore {
           event.cid,
           JSON.stringify(event.record),
         );
+        written += 1;
       }
       this.#db
         .prepare(
@@ -320,7 +345,7 @@ export class ConsumerStore {
         )
         .run(did, rev);
       this.#db.exec("COMMIT");
-      return events.length;
+      return written;
     } catch (error) {
       try {
         this.#db.exec("ROLLBACK");

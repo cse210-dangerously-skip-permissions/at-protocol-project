@@ -66,8 +66,8 @@ export interface FirehoseOptions {
 
 /**
  * Bring a repo's view up to a snapshot and say which repo and rev it is at.
- * `rolledBack` means the view was kept because the repo went backwards: the
- * snapshot no longer holds what the view stored.
+ * `rolledBack` means nothing was rebuilt: the repo is behind the view (its
+ * snapshot is older than the stored rev), so the view was kept whole.
  */
 export type Rebuild = () => Promise<{
   did: string;
@@ -142,10 +142,12 @@ const MAX_RETRY_DELAY_MS = 30_000;
  * stay held, so a failed rebuild can never be followed by a commit that
  * sets the cursor. The startup rebuild is the exception: it fails `ready`.
  *
- * A repo that went backwards is not a failed rebuild (#199). `rebuild` then
- * keeps the view, records the rollback, and returns `rolledBack`. The
- * cutover skips step 3, goes live from the tail, and step 5's audit reports
- * the rollback as a `conflict`.
+ * A repo that went backwards is not a failed rebuild (#199). `rebuild`
+ * records the rollback, and step 5's audit reports it as a `conflict`. When
+ * the snapshot is older than the view, `rebuild` keeps the view whole and
+ * returns `rolledBack`: the cutover then skips step 3 and goes live from the
+ * tail. Otherwise the cutover runs as usual, and `rebuild` leaves only the
+ * rolled-back streams as stored.
  *
  * @param opts - Environment, store, allowlist, and an optional callback.
  * @returns A handle to stop the subscription.
@@ -473,8 +475,8 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
       }
       failures = 0;
 
-      // A view kept after a rollback was not rebuilt, so there is no snapshot
-      // for the feed to overlap: go live from the tail at once.
+      // A view kept whole was not rebuilt, so there is no snapshot for the
+      // feed to overlap: go live from the tail at once.
       if (
         rebuilt.rolledBack !== true &&
         round < MAX_CUTOVER_ROUNDS &&

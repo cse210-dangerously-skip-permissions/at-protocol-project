@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { eventRkey, type StoredEvent } from "@trustlab/contracts";
+import {
+  eventRkey,
+  HEAD_NSID,
+  type HeadRecord,
+  type StoredEvent,
+} from "@trustlab/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
   ConsumerStore,
@@ -313,6 +318,69 @@ describe("replaceRepo", () => {
 
     expect(store.replaceRepo(DID, "rev-5", [stored(1)])).toBe(1);
     expect(view()).toEqual(["1:cid-1"]);
+  });
+
+  test("leaves the kept streams exactly as stored and replaces the rest", () => {
+    const ticket = (seq: number): StoredEvent => ({
+      ...stored(seq, `ticket-${seq}`),
+      stream: "tickets",
+      rkey: eventRkey("tickets", seq),
+    });
+    const head = (stream: string, seq: number, cid: string): HeadRecord => ({
+      $type: HEAD_NSID,
+      stream,
+      seq,
+      eventCid: cid,
+    });
+    const cids = (stream: string) =>
+      store.auditEvents(DID, stream).map((e) => `${e.seq}:${e.cid}`);
+    store.replaceRepo(
+      DID,
+      "rev-1",
+      [stored(1), stored(2), stored(3), ticket(1)],
+      [head(STREAM, 3, "cid-3"), head("tickets", 1, "ticket-1")],
+    );
+    // The consumer saw an edit on each stream. Only the kept one stays.
+    for (const [cursor, stream] of [
+      [2, STREAM],
+      [3, "tickets"],
+    ] as const) {
+      store.applyCommit({
+        cursor,
+        did: DID,
+        rev: `rev-${cursor}`,
+        events: [],
+        changes: [
+          {
+            stream,
+            seq: 1,
+            rkey: eventRkey(stream, 1),
+            cid: "edited",
+            record: {},
+            op: "update",
+          },
+        ],
+      });
+    }
+
+    // The repo now ends `releases` at a resold seq 2 and has a second ticket.
+    const applied = store.replaceRepo(
+      DID,
+      "rev-9",
+      [stored(1), stored(2, "resold-2"), ticket(1), ticket(2)],
+      [head(STREAM, 2, "resold-2"), head("tickets", 2, "ticket-2")],
+      new Set([STREAM]),
+    );
+
+    expect(applied).toBe(2);
+    expect(view()).toEqual(["1:cid-1", "2:cid-2", "3:cid-3"]);
+    expect(cids(STREAM)).toEqual(["1:edited", "2:cid-2", "3:cid-3"]);
+    expect(store.auditHead(DID, STREAM)).toEqual(head(STREAM, 3, "cid-3"));
+    expect(cids("tickets")).toEqual(["1:ticket-1", "2:ticket-2"]);
+    expect(store.auditHead(DID, "tickets")).toEqual(
+      head("tickets", 2, "ticket-2"),
+    );
+    expect(store.getCheckpoint().revs[DID]).toBe("rev-9");
   });
 
   test("rejects an event from another DID and writes nothing", () => {

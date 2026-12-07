@@ -39,12 +39,17 @@ One case is left: a repo with no commits during the cutover, whose socket is sti
 
 ### Rollback
 
-A consumer that keeps its view is its own witness for what it saw (ADR-003). So before a rebuild replaces the view, the snapshot is compared with what the view already stored (`findRollbacks` in `src/rollback.ts`). If the snapshot still holds every stored event, it extends the view and the rebuild goes ahead. If it does not, the repo went backwards: it was restored from an older backup, truncated, or rewritten (#199). Then:
+A consumer that keeps its view is its own witness for what it saw (ADR-003). So before a rebuild replaces the view, the snapshot is compared with what the view already stored (`findRollbacks` in `src/rollback.ts`). A stream the snapshot still holds every stored event of is extended by it, and is rebuilt as before. A stream it does not went backwards: the repo was restored from an older backup, truncated, or rewritten (#199). Then:
 
-- The view is kept whole. It is the only record of what the publisher signed before, and once a repo has a recorded rollback its view is never replaced.
-- Each contradicted stream is recorded with its lowest contradicted seq: `truncated` when the repo's stream now ends before a stored event, `rewritten` when the repo has another event, or none, at a stored seq.
+- That stream is kept exactly as stored: its events, changes, and head. It is the only record of what the publisher signed before, and once a stream has a recorded rollback no snapshot replaces it.
+- The rollback is recorded with the stream's lowest contradicted seq: `truncated` when the repo's stream now ends before a stored event, `rewritten` when the repo has another event, or none, at a stored seq.
 - The audit reports that stream as `conflict` with the recorded reason and, as evidence, the seq, the stored CID as `witnessedCid`, and the repo's CID as `currentCid` when it has one. No witness is needed, and later commits do not clear it.
-- The feed goes live from the tail without waiting or retrying. A later commit that reuses a stored seq with another CID is refused, as always, and anything past the stored view is applied.
+- A later commit that reuses a stored seq with another CID is refused, as always, and anything past the stored view is applied.
+
+What happens to the rest of the view depends on the snapshot's rev:
+
+- Older than the stored rev (the repo was restored and not written to since): the snapshot holds nothing the view lacks, so the whole view is kept and the feed goes live from the tail without waiting or retrying.
+- The stored rev or newer (the repo was written to after the restore, or the rollback was recorded on an earlier start): the cutover runs as usual and every stream without a recorded rollback is replaced from the snapshot. Those streams have to keep up. An event written to one of them while the consumer was away is only in the snapshot, and without it the next event on the feed would leave a hole that audits as a `gap` conflict on a stream that lost nothing.
 
 A snapshot whose rev is older than the stored one, but which lost none of the stored events, also keeps the view and reports no conflict. A `FutureCursor` on its own is not a rollback either: it means the PDS's event sequence went backwards, which starts the cutover, and the comparison decides.
 

@@ -903,7 +903,77 @@ test("a repo that lost events is a rollback even when its rev is newer", async (
 
   expect(verdict()).toMatchObject({ verdict: "conflict", reason: "truncated" });
   expect(view()).toHaveLength(7);
-  expect(store.getCheckpoint().revs[DID]).toBe("rev-g");
+  // The stream is kept as stored. The repo's other streams follow the
+  // snapshot, so the view is at its rev.
+  expect(store.getCheckpoint().revs[DID]).toBe("rev-z");
+});
+
+test("a rollback on one stream does not leave the repo's other streams behind", async () => {
+  // Seven releases and three tickets stored. The repo was restored to five
+  // releases, and two more tickets were written before the consumer looked:
+  // they are in the snapshot and will never come on the feed.
+  const ticket = (seq: number): StoredEvent => ({
+    ...event(seq),
+    stream: "tickets",
+    rkey: eventRkey("tickets", seq),
+    cid: `ticket-${seq}`,
+    record: {
+      $type: EVENT_NSID,
+      stream: "tickets",
+      seq,
+      ...(seq > 1 ? { prevEventCid: CID } : {}),
+      kind: "release",
+      payload: { name: "pkg", version: `1.0.${seq}`, checksum: "sha256:00" },
+      createdAt: "2026-11-26T00:00:00.000Z",
+    },
+  });
+  const tickets = (count: number) =>
+    Array.from({ length: count }, (_unused, i) => ticket(i + 1));
+  const head: HeadRecord = {
+    $type: HEAD_NSID,
+    stream: "tickets",
+    seq: 5,
+    eventCid: "ticket-5",
+  };
+  store.replaceRepo(DID, "rev-g", [...snapshot(7, "").events, ...tickets(3)]);
+  lib.fetchSnapshot.mockResolvedValue({
+    ...snapshot(5, "rev-z"),
+    events: [...snapshot(5, "").events, ...tickets(5)],
+    head: { tickets: head },
+  });
+
+  await startConsumer(options());
+
+  // The rolled-back stream is the evidence: kept whole and reported.
+  expect(view()).toHaveLength(7);
+  expect(verdict()).toEqual({
+    verdict: "conflict",
+    reason: "truncated",
+    evidence: { seq: 6, witnessedCid: "cid-6" },
+  });
+  // The other stream is brought up to the snapshot, head included. Without
+  // tickets 4 and 5 the next ticket on the feed would leave a hole, and the
+  // audit would call an intact stream a `gap` conflict.
+  const stored = () => store.getEvents(DID, "tickets").map((e) => e.seq);
+  expect(stored()).toEqual([1, 2, 3, 4, 5]);
+  expect(store.auditHead(DID, "tickets")).toEqual(head);
+  expect(store.getRollbacks(DID).map((entry) => entry.stream)).toEqual([
+    "releases",
+  ]);
+
+  const next = ticket(6);
+  await libOpts().runner!.trackEvent(DID, 3, async () => {
+    await libOpts().handleEvent({
+      event: "create",
+      did: DID,
+      rev: "rev-zz",
+      collection: EVENT_NSID,
+      rkey: next.rkey,
+      cid: { toString: () => next.cid },
+      record: next.record,
+    } as unknown as Event);
+  });
+  expect(stored()).toEqual([1, 2, 3, 4, 5, 6]);
 });
 
 test("a reused seq is reported as rewritten, with both CIDs", async () => {
@@ -922,7 +992,7 @@ test("a reused seq is reported as rewritten, with both CIDs", async () => {
   expect(view()[5]).toBe("6:cid-6");
 });
 
-test("once a rollback is recorded, a later snapshot never replaces the view", async () => {
+test("once a rollback is recorded, a later snapshot never replaces that stream", async () => {
   seedView(7, "rev-g", null);
   lib.fetchSnapshot.mockResolvedValueOnce(snapshot(5, "rev-e"));
   const first = await startConsumer(options());
