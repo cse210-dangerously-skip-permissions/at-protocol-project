@@ -104,6 +104,48 @@ test("verification binds even empty streams to the requested DID and stream", as
   expect(verify).toHaveBeenCalledTimes(1);
 });
 
+test("a recorded rollback is a conflict with the stored event as evidence, whatever a witness says", async () => {
+  store.recordRollbacks(
+    did,
+    [
+      {
+        stream,
+        reason: "rewritten",
+        seq: 6,
+        witnessedCid: "cid-6",
+        currentCid: "cid-6-resold",
+      },
+    ],
+    "rev-older",
+  );
+  const witness = {
+    checkpoints: vi.fn(async () => []),
+    verify: vi.fn(async () => true),
+  };
+
+  const result = await auditStream(store, did, stream, witness);
+
+  expect(result).toEqual({
+    verdict: "conflict",
+    reason: "rewritten",
+    evidence: { seq: 6, witnessedCid: "cid-6", currentCid: "cid-6-resold" },
+  });
+  // The view is the witness here, so no checkpoint is fetched.
+  expect(witness.checkpoints).not.toHaveBeenCalled();
+  // Finding the rollback was itself a check against the PDS.
+  expect(store.latestVerdicts()[0]).toMatchObject({
+    did,
+    stream,
+    verdict: result,
+    verifiedAsOf: expect.any(String),
+  });
+  // Other streams of the same repo are audited as usual.
+  expect(await auditStream(store, did, "other", witness)).toEqual({
+    verdict: "accept",
+    reason: "no-witness",
+  });
+});
+
 test("rechecks the chain when a rebuild advances the revision during a witness request", async () => {
   const checkpoints = vi
     .fn()
