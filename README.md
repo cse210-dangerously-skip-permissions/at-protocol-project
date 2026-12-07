@@ -1,6 +1,8 @@
 # AT Protocol Project
 
-<one paragraph: what this is>
+This project tests whether AT Protocol helps a consumer catch a publisher rewriting its own history. A publisher writes a hash-chained event stream to its AT repo, where each event names the CID of the one before it. An independent witness keeps the publisher-signed proof of every stream head it sees. An auditor checks the publisher's current history against the chain and those proofs, and returns `accept`, `conflict`, or `unknown`. The same experiment runs on a signed HTTP server for comparison. Everything runs on a local AT network in Docker.
+
+The original plan is in [design-at-proto](https://github.com/cse210-dangerously-skip-permissions/design-at-proto). [docs/architecture.md](docs/architecture.md) describes what was built and where it differs from that plan. The measured results are in [docs/results.md](docs/results.md), and the known limitations in [docs/limitations.md](docs/limitations.md).
 
 ## Run the stack
 
@@ -11,7 +13,7 @@ You need:
 - Git
 - Node.js 22.19 or newer. `node -v` shows yours.
 - Docker with Compose, running: Docker Desktop or OrbStack on macOS, Docker Desktop on Windows, Docker Engine with the Compose plugin on Linux. `docker info` should succeed.
-- Ports 2582 and 2583 free
+- Ports 2582, 2583, and 2590 free
 
 Then:
 
@@ -75,6 +77,32 @@ They share one stack. Run the stack from one clone only, or run `npm run stack:r
 
 Run `npm run stack:logs` to see what the PDS or PLC reported. For a clean start, run `npm run stack:reset`, then `npm run stack:up`.
 
+## Run the experiment
+
+`stack:up` also starts the witness, which serves checkpoints at `http://127.0.0.1:2590/checkpoints`, and a consumer in Docker. To watch a verdict by hand, run a local consumer that asks that witness, in its own terminal:
+
+```sh
+WITNESS_URL=http://127.0.0.1:2590 npm run consume
+```
+
+Then, in another:
+
+```sh
+npx trustlab publish --stream releases --count 5 --seed 1   # five chained events
+npx trustlab tamper rewrite --stream releases --from 3      # rewrite the suffix
+npx trustlab audit                                          # verdicts from the local consumer.db
+```
+
+The audit shows `conflict` (`rewritten`). It shows `unknown` (`stale`) once the consumer has been stopped for 30 seconds.
+
+To run the scenario suite that produced [docs/results.md](docs/results.md), in all four setups (A0, A1, S0, S1, explained in [docs/architecture.md](docs/architecture.md#the-four-setups)):
+
+```sh
+npm run harness -- --scenario all --config A0,A1,S0,S1 --runs 3
+```
+
+Each run resets the stack, so don't run it against data you want to keep. `npx trustlab --help` lists every command; [tools/harness/README.md](tools/harness/README.md) lists every scenario.
+
 ## Commands
 
 | Command                 | What it does                                                         |
@@ -106,14 +134,37 @@ This is an npm workspaces monorepo. Each package's README names the team that ow
 
 Import shared packages by name, such as `@trustlab/contracts`. Services must not import each other's internals.
 
+## Architecture and contracts
+
+[docs/architecture.md](docs/architecture.md) shows how the publisher, PDS, witness, consumer, and auditor fit together, the verdict rules, and where the build differs from the design doc.
+
+The contracts every team depends on:
+
+- Records: `dev.trustlab.event` and `dev.trustlab.head`, in [lexicons/](lexicons/README.md). The rules are in [ADR-004](docs/adr/0004-event-contract.md).
+- Types and validators: [packages/contracts](packages/contracts/README.md). Anything read off the network goes through a `parse*` function first.
+- Witness API: `GET /checkpoints?did=…&stream=…`, in [services/witness](services/witness/README.md#api).
+- Verdicts: `accept`, `conflict`, `unknown`, in [ADR-003](docs/adr/0003-threat-model.md).
+- Environment: the `.env.local` variables, in [infra/](infra/README.md#seed-accounts-and-envlocal).
+
+Changing one needs an issue and a review from every team that uses it.
+
 ## API documentation
 
 The [API reference](https://cse210-dangerously-skip-permissions.github.io/at-protocol-project/) documents exported types and functions across packages, services, and tools (available after the first Pages deployment).
 
 ## Decisions
 
-See docs/adr/ - one ADR per significant decision
+One ADR per significant decision, in [docs/adr/](docs/adr/). New ones start from [the template](docs/adr/0000-template.md).
+
+| ADR                                         | Decision                                                                      | Status   |
+| ------------------------------------------- | ----------------------------------------------------------------------------- | -------- |
+| [001](docs/adr/0001-typescript-monorepo.md) | Strict TypeScript in one npm-workspaces monorepo                              | Approved |
+| [002](docs/adr/0002-dependency-boundary.md) | What we build ourselves, and every dependency with why it is outside the test | Proposed |
+| [003](docs/adr/0003-threat-model.md)        | Threat model, who is trusted, and the rules for each verdict                  | Proposed |
+| [004](docs/adr/0004-event-contract.md)      | Event and head records, per-stream seq, `prevEventCid` chain, no edits        | Proposed |
+| [005](docs/adr/0005-local-environment.md)   | Local PDS and PLC in Docker Compose, pinned                                   | Proposed |
+| [007](docs/adr/0007-predicted-results.md)   | The four setups and the predicted results, fixed before the results run       | Proposed |
 
 ## Contributing
 
-See CONTRIBUTING.md
+See [CONTRIBUTING.md](CONTRIBUTING.md).
