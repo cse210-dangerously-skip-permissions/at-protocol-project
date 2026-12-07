@@ -45,7 +45,11 @@ export function witnessClient(baseUrl: string, plcUrl: string): WitnessClient {
   };
 }
 
-/** Check one stream's current chain and optional witness proofs, and persist its verdict. */
+/**
+ * Check one stream's current chain and optional witness proofs, and persist
+ * its verdict. A recorded rollback comes first: it is a `conflict` with the
+ * view's own stored event as the evidence.
+ */
 export async function auditStream(
   store: ConsumerStore,
   did: string,
@@ -56,8 +60,26 @@ export async function auditStream(
   const events = store.auditEvents(did, stream);
   const head = store.auditHead(did, stream);
   const invalid = events.find((event) => event.record === null);
+  const rollback = store
+    .getRollbacks(did)
+    .find((entry) => entry.stream === stream);
   let result: Verdict;
-  if (invalid) {
+  if (rollback) {
+    // The repo no longer holds what this view stored (#199). The view is the
+    // witness here, so no checkpoint is needed, and nothing later in the
+    // stream can undo it.
+    result = {
+      verdict: "conflict",
+      reason: rollback.reason,
+      evidence: {
+        seq: rollback.seq,
+        witnessedCid: rollback.witnessedCid,
+        ...(rollback.currentCid === undefined
+          ? {}
+          : { currentCid: rollback.currentCid }),
+      },
+    };
+  } else if (invalid) {
     result = {
       verdict: "conflict",
       reason: "invalid-event",

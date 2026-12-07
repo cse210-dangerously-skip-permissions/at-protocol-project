@@ -5,38 +5,69 @@ import {
   type RunningFirehose,
   startFirehose,
 } from "./firehose.js";
+import { findRollbacks } from "./rollback.js";
 import type { ConsumerStore } from "./store.js";
 
 /**
- * Replace the publisher's view with a verified snapshot of its repo.
+ * Bring the publisher's view up to a verified snapshot of its repo, unless
+ * the repo went backwards.
+ *
+ * If the snapshot still holds every event the view stored, the view is
+ * replaced with it. If it does not (the repo was restored from an older
+ * backup, truncated, or rewritten), the view is the only record of what the
+ * publisher signed before, so it is kept and the rollback is recorded
+ * (#199). Once a repo has a recorded rollback its view is never replaced.
  *
  * @param env - Where the PDS and PLC are, and the publisher's DID.
- * @param store - The view to replace.
- * @returns The repo that was rebuilt and the rev the view is now at.
+ * @param store - The view.
+ * @returns The repo, the rev the view is at, and whether the view was kept
+ *   because the repo went backwards.
  * @throws SnapshotError if the repo can't be fetched or doesn't verify.
  */
 export async function rebuildFromSnapshot(
   env: LocalEnv,
   store: ConsumerStore,
-): Promise<{ did: string; rev: string }> {
+): Promise<{ did: string; rev: string; rolledBack?: true }> {
   const snapshot = await fetchSnapshot({
     pdsUrl: env.PDS_URL,
     plcUrl: env.PLC_URL,
     did: env.PUBLISHER_DID,
   });
   const plan = planRebuild(snapshot);
+  const did = snapshot.did;
+  const storedRev = store.auditRev(did);
+
+  const found = findRollbacks(store.getRepoEvents(did), plan.events);
+  if (found.length > 0) store.recordRollbacks(did, found, snapshot.rev);
+  const recorded = store.getRollbacks(did);
+  if (storedRev !== null && (recorded.length > 0 || snapshot.rev < storedRev)) {
+    for (const rollback of found) {
+      log(
+        "consumer",
+        `rollback did=${did} stream=${rollback.stream} reason=${rollback.reason} seq=${rollback.seq} witnessed=${rollback.witnessedCid} current=${rollback.currentCid ?? "-"} storedRev=${storedRev} snapshotRev=${snapshot.rev}`,
+        console.warn,
+      );
+    }
+    log(
+      "consumer",
+      `kept the stored view of ${did} at rev=${storedRev}: the repo went backwards (snapshot rev=${snapshot.rev}, ${recorded.length} stream(s) contradicted)`,
+      console.warn,
+    );
+    return { did, rev: storedRev, rolledBack: true };
+  }
+
   const applied = store.replaceRepo(
-    snapshot.did,
+    did,
     snapshot.rev,
     plan.events,
     Object.values(snapshot.head),
   );
   log(
     "consumer",
-    `rebuilt did=${snapshot.did} rev=${snapshot.rev} events=${applied} gaps=${plan.gaps.length}`,
+    `rebuilt did=${did} rev=${snapshot.rev} events=${applied} gaps=${plan.gaps.length}`,
     console.log,
   );
-  return { did: snapshot.did, rev: snapshot.rev };
+  return { did, rev: snapshot.rev };
 }
 
 /**

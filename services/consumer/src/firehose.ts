@@ -64,8 +64,16 @@ export interface FirehoseOptions {
   feedWaitMs?: number;
 }
 
-/** Rebuild a repo's view from a snapshot and say which repo and rev it is at. */
-export type Rebuild = () => Promise<{ did: string; rev: string }>;
+/**
+ * Bring a repo's view up to a snapshot and say which repo and rev it is at.
+ * `rolledBack` means the view was kept because the repo went backwards: the
+ * snapshot no longer holds what the view stored.
+ */
+export type Rebuild = () => Promise<{
+  did: string;
+  rev: string;
+  rolledBack?: true;
+}>;
 
 /** A running subscription. */
 export interface RunningFirehose {
@@ -133,6 +141,11 @@ const MAX_RETRY_DELAY_MS = 30_000;
  * A rebuild that fails is tried again with a growing delay while commits
  * stay held, so a failed rebuild can never be followed by a commit that
  * sets the cursor. The startup rebuild is the exception: it fails `ready`.
+ *
+ * A repo that went backwards is not a failed rebuild (#199). `rebuild` then
+ * keeps the view, records the rollback, and returns `rolledBack`. The
+ * cutover skips step 3, goes live from the tail, and step 5's audit reports
+ * the rollback as a `conflict`.
  *
  * @param opts - Environment, store, allowlist, and an optional callback.
  * @returns A handle to stop the subscription.
@@ -245,6 +258,11 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
         // the held position too: a cutover that is already running keeps
         // its hold, and its position is from the rejected timeline.
         if (opts.rebuild !== undefined) {
+          log(
+            "consumer",
+            "the PDS's event sequence is behind the saved cursor: it was reset or restored, checking the repo against the stored view",
+            console.warn,
+          );
           store.resetCursor();
           lastHeldSeq = undefined;
           // With retries on, the cutover never rejects.
@@ -430,7 +448,7 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
     for (let round = 1; !stopped;) {
       // Held commits are kept across attempts. A later snapshot very likely
       // has them, and then the drain drops them by rev.
-      let rebuilt: { did: string; rev: string };
+      let rebuilt: Awaited<ReturnType<Rebuild>>;
       try {
         rebuilt = await rebuild();
       } catch (error) {
@@ -455,11 +473,17 @@ export function startFirehose(opts: FirehoseOptions): RunningFirehose {
       }
       failures = 0;
 
-      if (round < MAX_CUTOVER_ROUNDS && !(await overlapsFeed(rebuilt, round))) {
+      // A view kept after a rollback was not rebuilt, so there is no snapshot
+      // for the feed to overlap: go live from the tail at once.
+      if (
+        rebuilt.rolledBack !== true &&
+        round < MAX_CUTOVER_ROUNDS &&
+        !(await overlapsFeed(rebuilt, round))
+      ) {
         round += 1;
         continue;
       }
-      if (round >= MAX_CUTOVER_ROUNDS) {
+      if (rebuilt.rolledBack !== true && round >= MAX_CUTOVER_ROUNDS) {
         log(
           "consumer",
           `could not confirm the feed overlaps the snapshot of ${rebuilt.did}; going live`,

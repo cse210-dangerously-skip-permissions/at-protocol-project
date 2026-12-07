@@ -5,6 +5,7 @@ import type {
   StoredEvent,
   Verdict,
 } from "@trustlab/contracts";
+import type { Rollback } from "./rollback.js";
 
 /** Default on-disk consumer database. */
 export const DEFAULT_DB = "consumer.db";
@@ -113,6 +114,13 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS verdicts (
     did TEXT NOT NULL, stream TEXT NOT NULL, verdict TEXT NOT NULL, reason TEXT NOT NULL,
     evidence TEXT, checked_at TEXT NOT NULL, verified_as_of TEXT, PRIMARY KEY (did, stream)
+  ) STRICT;
+
+  CREATE TABLE IF NOT EXISTS rollbacks (
+    did TEXT NOT NULL, stream TEXT NOT NULL, reason TEXT NOT NULL,
+    seq INTEGER NOT NULL, witnessed_cid TEXT NOT NULL, current_cid TEXT,
+    stored_rev TEXT, snapshot_rev TEXT NOT NULL, detected_at TEXT NOT NULL,
+    PRIMARY KEY (did, stream)
   ) STRICT;
 
   CREATE TABLE IF NOT EXISTS flags (
@@ -427,6 +435,90 @@ export class ConsumerStore {
       .prepare("SELECT rev FROM repo_revs WHERE did=?")
       .get(did);
     return row ? String(row.rev) : null;
+  }
+
+  /**
+   * Record that a publisher's repo went backwards: a verified snapshot no
+   * longer holds events this view stored. The view is kept as the evidence.
+   *
+   * A stream's first rollback is kept: it is the earliest contradiction,
+   * and later snapshots only move further from what was stored. Recording
+   * also counts as a check against the PDS, since the snapshot was fetched
+   * and verified to find it.
+   *
+   * @param did - The publisher.
+   * @param rollbacks - The contradicted streams, from `findRollbacks`.
+   * @param snapshotRev - The rev of the snapshot that showed them.
+   */
+  recordRollbacks(
+    did: string,
+    rollbacks: readonly Rollback[],
+    snapshotRev: string,
+  ): void {
+    const insert = this.#db.prepare(
+      `INSERT OR IGNORE INTO rollbacks
+        (did, stream, reason, seq, witnessed_cid, current_cid, stored_rev, snapshot_rev, detected_at)
+       VALUES (?, ?, ?, ?, ?, ?, (SELECT rev FROM repo_revs WHERE did = ?), ?, ?)`,
+    );
+    const detectedAt = new Date().toISOString();
+    // Each stream's row stands on its own, and a rebuild finds them again,
+    // so they need no shared transaction.
+    for (const rollback of rollbacks) {
+      insert.run(
+        did,
+        rollback.stream,
+        rollback.reason,
+        rollback.seq,
+        rollback.witnessedCid,
+        rollback.currentCid ?? null,
+        did,
+        snapshotRev,
+        detectedAt,
+      );
+    }
+    this.#markVerified(did);
+  }
+
+  /**
+   * Read the rollbacks recorded for a publisher.
+   *
+   * @param did - The publisher.
+   * @returns One entry per contradicted stream, ordered by stream name.
+   */
+  getRollbacks(did: string): Rollback[] {
+    const rows = this.#db
+      .prepare(
+        "SELECT stream, reason, seq, witnessed_cid, current_cid FROM rollbacks WHERE did = ? ORDER BY stream",
+      )
+      .all(did) as unknown as {
+      stream: string;
+      reason: Rollback["reason"];
+      seq: number;
+      witnessed_cid: string;
+      current_cid: string | null;
+    }[];
+    return rows.map((row) => ({
+      stream: row.stream,
+      reason: row.reason,
+      seq: row.seq,
+      witnessedCid: row.witnessed_cid,
+      ...(row.current_cid === null ? {} : { currentCid: row.current_cid }),
+    }));
+  }
+
+  /**
+   * Read every event stored for a publisher, across its streams.
+   *
+   * @param did - The publisher.
+   * @returns The stored events, ordered by stream, then seq.
+   */
+  getRepoEvents(did: string): StoredEvent[] {
+    const rows = this.#db
+      .prepare(
+        "SELECT did, stream, seq, rkey, cid, record FROM events WHERE did = ? ORDER BY stream, seq",
+      )
+      .all(did) as unknown as EventRow[];
+    return rows.map(toStoredEvent);
   }
 
   /** Save a verdict only if its input revision is still current. */

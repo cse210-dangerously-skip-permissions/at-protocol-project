@@ -15,7 +15,7 @@ Verified firehose subscription, DID allowlist, view, and checkpoint.
 
 - No checkpoint (first run, or `--fresh`): cut over from a snapshot to the live feed, as below.
 - A checkpoint: resume the firehose from its cursor, which replays what was missed.
-- The PDS rejects the cursor as in the future (`FutureCursor`, such as after `stack:reset`): `resetCursor()`, then the same cutover.
+- The PDS rejects the cursor as in the future (`FutureCursor`, such as after `stack:reset` or a restore from a backup): `resetCursor()`, then the same cutover. If the repo itself went backwards, see "Rollback" below.
 
 A cursor older than the PDS keeps is not caught, because `@atproto/sync` drops the `OutdatedCursor` #info frame.
 
@@ -36,6 +36,19 @@ Once live, a commit at or below the last snapshot's rev is skipped and logged as
 A rebuild that fails after `FutureCursor` is tried again, with a delay that doubles up to 30 seconds, while commits stay held. So a failed rebuild is never followed by a commit that sets the cursor and makes the next start skip the rebuild. A failed startup rebuild is different: it fails `startConsumer`.
 
 One case is left: a repo with no commits during the cutover, whose socket is still not open after the snapshot and the `getLatestCommit` call have both returned. A commit in that sliver is missed until a later rebuild.
+
+### Rollback
+
+A consumer that keeps its view is its own witness for what it saw (ADR-003). So before a rebuild replaces the view, the snapshot is compared with what the view already stored (`findRollbacks` in `src/rollback.ts`). If the snapshot still holds every stored event, it extends the view and the rebuild goes ahead. If it does not, the repo went backwards: it was restored from an older backup, truncated, or rewritten (#199). Then:
+
+- The view is kept whole. It is the only record of what the publisher signed before, and once a repo has a recorded rollback its view is never replaced.
+- Each contradicted stream is recorded with its lowest contradicted seq: `truncated` when the repo's stream now ends before a stored event, `rewritten` when the repo has another event, or none, at a stored seq.
+- The audit reports that stream as `conflict` with the recorded reason and, as evidence, the seq, the stored CID as `witnessedCid`, and the repo's CID as `currentCid` when it has one. No witness is needed, and later commits do not clear it.
+- The feed goes live from the tail without waiting or retrying. A later commit that reuses a stored seq with another CID is refused, as always, and anything past the stored view is applied.
+
+A snapshot whose rev is older than the stored one, but which lost none of the stored events, also keeps the view and reports no conflict. A `FutureCursor` on its own is not a rollback either: it means the PDS's event sequence went backwards, which starts the cutover, and the comparison decides.
+
+`trustlab audit` still applies the freshness rule below to a rollback verdict, so it reads `unknown` (`stale`) once `FRESHNESS_MS` passes with no commit from that publisher.
 
 ## Freshness
 

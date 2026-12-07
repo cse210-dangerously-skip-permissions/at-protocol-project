@@ -348,6 +348,90 @@ describe("replaceRepo", () => {
   });
 });
 
+describe("rollbacks", () => {
+  const lost = {
+    stream: STREAM,
+    reason: "truncated" as const,
+    seq: 6,
+    witnessedCid: "cid-6",
+  };
+
+  test("records a rollback with the revs on both sides, and reads it back", () => {
+    store.applyCommit(commit(7));
+
+    store.recordRollbacks(DID, [lost], "rev-older");
+
+    expect(store.getRollbacks(DID)).toEqual([lost]);
+    expect(store.getRollbacks("did:plc:other")).toEqual([]);
+  });
+
+  test("keeps a rewritten event's current CID", () => {
+    const rewritten = {
+      stream: STREAM,
+      reason: "rewritten" as const,
+      seq: 6,
+      witnessedCid: "cid-6",
+      currentCid: "cid-6-resold",
+    };
+
+    store.recordRollbacks(DID, [rewritten], "rev-newer");
+
+    expect(store.getRollbacks(DID)).toEqual([rewritten]);
+  });
+
+  test("keeps a stream's first rollback when another is found later", () => {
+    store.recordRollbacks(DID, [lost], "rev-older");
+    store.recordRollbacks(
+      DID,
+      [{ ...lost, reason: "rewritten", currentCid: "cid-6-resold" }],
+      "rev-newer",
+    );
+
+    expect(store.getRollbacks(DID)).toEqual([lost]);
+  });
+
+  test("lists rollbacks by stream name", () => {
+    store.recordRollbacks(
+      DID,
+      [
+        { ...lost, stream: "zeta" },
+        { ...lost, stream: "alpha" },
+      ],
+      "rev-older",
+    );
+
+    expect(store.getRollbacks(DID).map((r) => r.stream)).toEqual([
+      "alpha",
+      "zeta",
+    ]);
+  });
+
+  test("leaves the view, the rev, and the cursor as they were", () => {
+    for (const n of [1, 2, 3]) store.applyCommit(commit(n));
+    const before = store.getCheckpoint();
+
+    store.recordRollbacks(DID, [lost], "rev-older");
+
+    expect(store.getCheckpoint()).toEqual(before);
+    expect(store.getEvents(DID, STREAM)).toHaveLength(3);
+  });
+
+  test("getRepoEvents reads every stream of one repo, by stream then seq", () => {
+    store.replaceRepo(DID, "rev-9", [
+      { ...stored(2), stream: "zeta", rkey: "zeta-2" },
+      stored(2),
+      stored(1),
+    ]);
+    store.replaceRepo("did:plc:other", "rev-1", [
+      stored(1, "other-1", "did:plc:other"),
+    ]);
+
+    expect(store.getRepoEvents(DID).map((e) => `${e.stream}:${e.seq}`)).toEqual(
+      [`${STREAM}:1`, `${STREAM}:2`, "zeta:2"],
+    );
+  });
+});
+
 describe("flags", () => {
   /**
    * Build commit `n` with no new events and one change to `seq`.
