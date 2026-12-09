@@ -52,6 +52,14 @@ Every sample should meet a repo of the same size: a snapshot is the whole repo, 
 
 A row has `recoveryP50`, `recoveryP95`, `restartP50`, and `restartP95` in `timingsMs` (the 95th percentile is by nearest rank, so with ten samples it is the slowest), and `events`, `samples`, `missing`, and `extra` in `counts`. `missing` and `extra` add up every recovered view against what was published, and both must be 0 or the table says `mismatch`. There is no duplicate count, for the reason `ViewDiff` gives. The 2,000-event run publishes about 22,000 events and takes around seven minutes. Both run in A0 or A1 only.
 
+## Checkpoint cost measurements
+
+```sh
+npm run harness -- --scenario checkpoint-cost-100,checkpoint-cost-2000 --config A1
+```
+
+`src/scenarios/checkpoint-cost.ts` (#95, WIT-8) compares witness proofs at two repo sizes: 100 and 2,000 event records. The witness captures every event head, then the audit verifies each checkpoint offline. The existing metrics record decoded proof bytes and verifier time; divide `proofBytesTotal` and `verification` by `checkpoints` in each result row to get the per-checkpoint measurements. The experiment runs in A1 only because it measures AT repo proofs, whose size can grow with MST depth.
+
 ## Scenario suite
 
 ```sh
