@@ -55,6 +55,7 @@ export default defineConfig([
         fetch: "readonly",
         localStorage: "readonly",
         setInterval: "readonly",
+        URLSearchParams: "readonly",
       },
     },
   },

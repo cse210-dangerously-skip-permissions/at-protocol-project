@@ -37,7 +37,7 @@ Logs, the watchers' databases, and the PDS backup go to `demo-out/restore/`, whi
 - **Tickets ride in the release payload.** The contract (ADR-004) defines a software release, so the show and seat go in `name`, `ticket` in `version`, and a hash of the holder in `checksum`. No holder's name is published. There is no contract change.
 - **Watchers keep evidence, not content.** They prove that #6 and #7 were published and signed; they cannot restore them. Who acts on a verdict is ADR-003's 2026-12-05 amendment.
 - **A watcher misses what happens while it reconnects.** The witness has no saved cursor yet (#78), so after each PDS restart the demo publishes a heartbeat on a separate stream until every watcher has stored one, and only then continues. The audit never reads that stream.
-- **The long-running consumer does not handle a restore yet.** It reports `unknown` (`stale`) instead of a rollback (#199), so the demo audits with a fresh consumer.
+- **The demo audits with a fresh consumer, not the long-running one.** Since #208 the long-running consumer reports a restore as a rollback (#199), but its verdict goes `unknown` (`stale`) after 30 seconds, so the demo does not use it.
 
 ## Attack demo
 
@@ -91,9 +91,16 @@ The restore story in the browser. The run resets the local stack, starts the sam
 
 Other commands: `backup` (a new backup), `audit` (print the watchers' verdicts), `quit`.
 
+### For recording
+
+- **`/both?a=Riley&b=Jordan`** shows both buyers' wallets side by side, with every watcher's verdict under them. Each buyer buys at `/shop?as=Riley` and `/shop?as=Jordan`: `?as=` keeps a separate wallet per name, so one browser can play both. Each wallet still holds only its own copy. Without `?as=`, one browser profile is one buyer, as above.
+- **`/watchers`** shows what each watcher says about the ticket record now. It is the `audit` command as a page, and it refreshes by itself: every watcher goes from accept to conflict when the record is restored.
+- **`GET /api/audit`** returns the same as JSON: each watcher's name, snapshot count, verdict, reason, and plain sentence, and the combined verdict. While the organizer is offline it returns `online: false`.
+- **The `GET /api/*` routes allow requests from other origins** (`/api/state`, `/api/audit`, `/api/door`), so a visual built outside this repo can show live data. The routes that change the shop do not.
+
 ### How a ticket is checked
 
-The wallet and the door use `checkTicket` (`src/shop.ts`) with only the holder's copy, the watchers, and the organizer's current record, never the shop's database. The copy must match its own fingerprint (its record's CID is recomputed), and a watcher counts only for snapshots that verify against the key in the organizer's DID document.
+The wallet and the door use `checkTicket` (`src/shop.ts`) with only the holder's copy, the watchers, and the organizer's current record, never the shop's database. Each card lists the watchers that hold a signed snapshot of that exact ticket and, for a ticket issued second, the watchers that hold the different ticket with the same number from before. The copy must match its own fingerprint (its record's CID is recomputed), and a watcher counts only for snapshots that verify against the key in the organizer's DID document.
 
 | Result        | When                                                                                      |
 | ------------- | ----------------------------------------------------------------------------------------- |
@@ -118,7 +125,7 @@ The checks run in the demo server's process for convenience; they use nothing th
 | `src/shop.ts`             | `checkTicket` and `soldSeats`: the wallet's and the door's checks, and which seats are sold    |
 | `scripts/shop.ts`         | The shop demo's server: the API, the pages, and the `ops>` prompt                              |
 | `scripts/demo-stack.ts`   | The stack as the restore and shop demos drive it: watchers, PDS backup and restore, audits     |
-| `shop/`                   | The shop, wallet, and door pages                                                               |
+| `shop/`                   | The shop, wallet, door, watchers, and side-by-side pages                                       |
 | `src/release.ts`          | Finding a release, and whether it was withdrawn, in a maintainer's stream                      |
 | `scripts/restore.ts`      | The restore demo's wiring: Docker, the witness processes, the publisher, the snapshot          |
 | `scripts/tmux-restore.sh` | The restore demo's recording layout                                                            |

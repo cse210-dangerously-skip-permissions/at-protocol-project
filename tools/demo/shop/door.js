@@ -1,4 +1,4 @@
-import { api, el, short, STATUS } from "./common.js";
+import { api, el, short, STATUS, watcherRows } from "./common.js";
 
 const scans = document.getElementById("scans");
 const ACTION = {
@@ -42,6 +42,7 @@ async function refresh() {
           "detail",
           `${check.detail} Fingerprint ${short(ticket.cid)}.`,
         ),
+        watcherRows(check),
       );
       return node;
     }),
