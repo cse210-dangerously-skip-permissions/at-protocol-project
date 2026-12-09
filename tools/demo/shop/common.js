@@ -74,6 +74,27 @@ export function el(tag, className, text) {
   return node;
 }
 
+/**
+ * A small picture of a fingerprint, so two tickets for one seat look
+ * different at a glance. It is drawn from the CID and nothing else.
+ */
+export function identicon(cid) {
+  let hash = 2166136261;
+  for (const char of cid) {
+    hash = Math.imul(hash ^ char.codePointAt(0), 16777619) >>> 0;
+  }
+  const grid = el("div", "identicon");
+  grid.style.setProperty("--hue", String(hash % 360));
+  grid.setAttribute("aria-hidden", "true");
+  for (let row = 0; row < 5; row += 1) {
+    for (let column = 0; column < 5; column += 1) {
+      const mirrored = column < 3 ? column : 4 - column;
+      grid.append(el("i", (hash >>> (row * 3 + mirrored)) & 1 ? "on" : ""));
+    }
+  }
+  return grid;
+}
+
 /** A CID short enough to read aloud. */
 export function short(cid) {
   return cid.startsWith("bafyrei") ? cid.slice(7, 13) : cid.slice(0, 6);

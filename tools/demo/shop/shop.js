@@ -5,6 +5,7 @@ const banner = document.getElementById("banner");
 const message = document.getElementById("message");
 const go = document.getElementById("go");
 const holder = document.getElementById("holder");
+const summary = document.getElementById("picked");
 let picked;
 let online = false;
 
@@ -59,6 +60,7 @@ async function refresh() {
     picked = undefined;
   go.disabled = !online || !picked;
   go.textContent = picked ? `Buy seat ${picked}` : "Buy";
+  summary.textContent = picked ?? "Pick a seat";
 }
 
 document.getElementById("buy").addEventListener("submit", async (event) => {

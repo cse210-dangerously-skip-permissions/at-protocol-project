@@ -1,6 +1,14 @@
 // One buyer's wallet: each ticket, checked against the watchers and the
 // organizer's record. The wallet page shows one; the side-by-side page, two.
-import { api, el, loadWallet, short, STATUS, watcherRows } from "./common.js";
+import {
+  api,
+  el,
+  identicon,
+  loadWallet,
+  short,
+  STATUS,
+  watcherRows,
+} from "./common.js";
 
 const shown = new Set();
 
@@ -9,16 +17,28 @@ async function card(ticket) {
     ok: false,
   }));
   const status = ok ? STATUS[data.status] : STATUS.unknown;
-  const node = el("section", `card ${status.tone}`);
-  node.append(
+  const node = el("section", `card ticket ${status.tone}`);
+  const top = el("div", "ticket-top");
+  top.append(el("span", "", "Riverside Hall"), el("span", "", "Dec 10 show"));
+  const seat = el("div", "ticket-seat");
+  const where = el("div");
+  where.append(
     el("div", "seatname", `Seat ${ticket.seat}`),
-    el("div", "meta", `Dec 10 show · ticket #${ticket.seq} · ${ticket.holder}`),
+    el("div", "meta", `${ticket.holder} · ticket #${ticket.seq}`),
+  );
+  const print = el("div", "print");
+  print.append(
+    identicon(ticket.cid),
     el("div", "meta mono", `fingerprint ${short(ticket.cid)}`),
+  );
+  seat.append(where, print);
+  const result = el("div", "ticket-result");
+  result.append(
     el("span", `chip ${status.tone}`, status.label),
     el("div", "headline", ok ? data.headline : "Can't reach the checker"),
     el("div", "detail", ok ? data.detail : ""),
   );
-  if (ok) node.append(watcherRows(data));
+  if (ok) result.append(watcherRows(data));
   const show = el(
     "button",
     "",
@@ -30,7 +50,8 @@ async function card(ticket) {
     shown.add(ticket.cid);
     show.textContent = "Shown at the door";
   });
-  node.append(show);
+  result.append(show);
+  node.append(top, seat, result);
   return node;
 }
 

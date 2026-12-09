@@ -6,10 +6,38 @@
     <title>Wallet</title>
     <link rel="stylesheet" href="app.css" />
   </head>
-  <body>
-    <header>
-      <h1 id="who">Your tickets</h1>
-      <p>Checked against the watchers, not the shop</p>
+  <body class="">
+    <div class="bar">
+      <a class="brand" href="/shop"
+        ><svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="9" fill="#5b21b6" />
+          <path
+            d="M5 20c3.5-4 6.5-4 10 0s6.500 4 12-1"
+            fill="none"
+            stroke="#fff"
+            stroke-width="2.6"
+            stroke-linecap="round"
+          />
+          <path
+            d="M5 13c3.5-4 6.5-4 10 0s6.500 4 12-1"
+            fill="none"
+            stroke="#f9a8d4"
+            stroke-width="2.6"
+            stroke-linecap="round"
+          /></svg
+        ><span>Riverside Hall</span><small>Box office</small></a
+      >
+      <nav>
+        <a href="/shop">Shop</a>
+        <a href="/wallet">My tickets</a>
+        <a href="/watchers">Watchers</a>
+      </nav>
+    </div>
+    <header class="head">
+      <div class="wrap">
+        <h1 id="who">Your tickets</h1>
+        <p>Checked against the watchers, not the shop</p>
+      </div>
     </header>
     <main class="phone">
       <div id="tickets"></div>

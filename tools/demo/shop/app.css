@@ -1,8 +1,10 @@
 :root {
-  --ink: #10223a;
-  --muted: #4f6378;
-  --line: #c4d7e8;
-  --wash: #f1f7fc;
+  --ink: #111827;
+  --muted: #566176;
+  --line: #d7dde8;
+  --wash: #f3f5f9;
+  --brand: #5b21b6;
+  --brand-soft: #f1ebfd;
   --ok: #0a6aa1;
   --proof: #0b7a4b;
   --warn: #b45309;
@@ -12,105 +14,240 @@
     system-ui,
     sans-serif;
   color: var(--ink);
-  background: #fff;
+  background: var(--wash);
 }
 * {
   box-sizing: border-box;
 }
 body {
   margin: 0;
+  min-height: 100vh;
 }
-header {
-  background: var(--ink);
-  color: #fff;
-  padding: 20px 24px;
+a {
+  color: var(--brand);
 }
-header h1 {
-  margin: 0;
-  font-size: 26px;
+h2 {
+  margin: 0 0 14px;
+  font-size: 22px;
   letter-spacing: -0.01em;
 }
-header p {
-  margin: 4px 0 0;
-  color: #c9d8e8;
+
+/* The bar across the top of every page. */
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 24px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
 }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 19px;
+  text-decoration: none;
+}
+.brand small {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 600;
+}
+.logo {
+  width: 32px;
+  height: 32px;
+}
+.bar nav {
+  display: flex;
+  gap: 20px;
+}
+.bar nav a {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 15px;
+  text-decoration: none;
+}
+.bar nav a:hover {
+  color: var(--brand);
+}
+
+/* The band under the bar: the event on the shop page, a title elsewhere. */
+.wrap {
+  max-width: 1120px;
+  margin: 0 auto;
+}
+.hero,
+.head {
+  color: #fff;
+  padding: 36px 24px 40px;
+  background: linear-gradient(115deg, #1e1b4b 0%, #5b21b6 48%, #be185d 100%);
+}
+.head {
+  padding: 22px 24px;
+}
+.hero h1,
+.head h1 {
+  margin: 0;
+  letter-spacing: -0.02em;
+}
+.hero h1 {
+  font-size: 46px;
+  line-height: 1.1;
+}
+.head h1 {
+  font-size: 28px;
+}
+.head p {
+  margin: 4px 0 0;
+  color: #e6defa;
+}
+.eyebrow {
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #f9a8d4;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.facts span {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.16);
+  font-size: 15px;
+  font-weight: 600;
+}
+
 main {
   max-width: 880px;
   margin: 0 auto;
   padding: 24px;
 }
 .phone {
-  max-width: 440px;
+  max-width: 460px;
+}
+.narrow {
+  max-width: 880px;
 }
 .wide {
-  max-width: 1120px;
+  max-width: 1168px;
 }
-.pair {
+.panel {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 22px 24px;
+  box-shadow: 0 1px 2px rgb(17 24 39 / 0.05);
+}
+
+/* The shop: a seat map and an order. */
+.event {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 28px;
-  margin-bottom: 8px;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
 }
-.trio {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-.who {
-  font-size: 22px;
+.stage {
+  margin: 4px auto 22px;
+  width: 78%;
+  padding: 10px 0 8px;
+  border-radius: 8px 8px 60% 60% / 8px 8px 100% 100%;
+  background: #1f2937;
+  color: #d1d5db;
+  text-align: center;
+  font-size: 13px;
   font-weight: 700;
-}
-.phone-column > .meta {
-  margin-bottom: 10px;
-}
-.banner {
-  border-radius: 10px;
-  padding: 12px 16px;
-  margin-bottom: 16px;
-  font-weight: 600;
-}
-.banner.offline {
-  background: #f2f4f7;
-  color: var(--muted);
-}
-.banner.paused {
-  background: #fff7ed;
-  color: var(--warn);
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
 }
 .seats {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 10px;
-  margin: 8px 0 20px;
+  margin-bottom: 18px;
 }
 .seat {
-  min-height: 52px;
-  border-radius: 10px;
-  border: 2px solid var(--line);
+  min-height: 56px;
+  border-radius: 12px 12px 6px 6px;
+  border: 2px solid var(--brand);
   background: #fff;
   font:
-    600 16px Inter,
+    700 16px Inter,
     system-ui,
     sans-serif;
-  color: var(--ink);
+  color: var(--brand);
   cursor: pointer;
 }
-.seat:disabled {
-  background: var(--wash);
-  color: #9fb3c6;
-  cursor: default;
-  text-decoration: line-through;
+.seat:hover:not(:disabled) {
+  background: var(--brand-soft);
 }
-.seat.picked {
-  border-color: var(--ink);
-  background: var(--ink);
+.seat:disabled {
+  border-color: #e3e7ee;
+  background: #e9ecf2;
+  color: #99a2b3;
+  cursor: default;
+}
+.seat.picked,
+.seat.picked:hover:not(:disabled) {
+  background: var(--brand);
   color: #fff;
 }
-form {
+.legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 18px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.legend span {
+  display: inline-flex;
   align-items: center;
+  gap: 6px;
+}
+.key {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px 5px 3px 3px;
+  border: 2px solid var(--brand);
+  background: #fff;
+}
+.key.taken {
+  border-color: #e3e7ee;
+  background: #e9ecf2;
+}
+.key.mine {
+  background: var(--brand);
+}
+.order .line {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.order .line strong {
+  color: var(--ink);
+}
+form {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+label {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
 }
 input {
   font:
@@ -121,66 +258,159 @@ input {
   padding: 0 12px;
   border: 2px solid var(--line);
   border-radius: 10px;
-  flex: 1 1 220px;
 }
 button.primary,
 .card button {
   font:
-    600 16px Inter,
+    700 16px Inter,
     system-ui,
     sans-serif;
-  min-height: 48px;
+  min-height: 50px;
   padding: 0 18px;
   border: 0;
   border-radius: 10px;
-  background: var(--ink);
+  background: var(--brand);
   color: #fff;
   cursor: pointer;
 }
+button.primary {
+  margin-top: 6px;
+}
 button:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
 button:focus-visible,
-input:focus-visible {
-  outline: 3px solid #ff7a1a;
+input:focus-visible,
+a:focus-visible {
+  outline: 3px solid #f59e0b;
   outline-offset: 2px;
 }
-.message {
+.message:not(:empty) {
   margin-top: 14px;
-  min-height: 1.5em;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #ecfdf3;
+  color: var(--proof);
+  font-weight: 600;
 }
-.message.error {
+.message.error:not(:empty) {
+  background: #fef3f2;
   color: var(--bad);
 }
+.fine {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.banner {
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  font-weight: 700;
+}
+.banner.offline {
+  background: #1f2937;
+  color: #fff;
+}
+.banner.paused {
+  background: #fff7ed;
+  color: var(--warn);
+  border: 1px solid #fed7aa;
+}
+
+/* A check result: a ticket in the wallet, a scan at the door, a watcher. */
 .card {
+  background: #fff;
   border: 2px solid var(--line);
-  border-radius: 14px;
-  padding: 16px 18px;
+  border-radius: 16px;
+  padding: 18px 20px;
   margin-bottom: 14px;
+  box-shadow: 0 6px 18px rgb(17 24 39 / 0.07);
 }
 .card.ok {
   border-color: var(--ok);
 }
 .card.proof {
   border-color: var(--proof);
-  background: #f1faf5;
 }
 .card.warn {
   border-color: var(--warn);
-  background: #fff7ed;
-}
-.card.muted {
-  background: #f6f8fa;
 }
 .card.bad {
   border-color: var(--bad);
+}
+.card.proof:not(.ticket) {
+  background: #f1faf5;
+}
+.card.warn:not(.ticket) {
+  background: #fff7ed;
+}
+.card.bad:not(.ticket) {
   background: #fff5f4;
 }
-.seatname {
-  font-size: 34px;
+.card.muted:not(.ticket) {
+  background: #f6f8fa;
+}
+
+/* The wallet's ticket: a stub on top, the check under a tear line. */
+.ticket {
+  padding: 0;
+  overflow: hidden;
+}
+.ticket-top {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 20px;
+  background: linear-gradient(115deg, #1e1b4b, #5b21b6);
+  color: #fff;
+  font-size: 14px;
   font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.ticket-seat {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 2px dashed var(--line);
+}
+.ticket-result {
+  padding: 6px 20px 18px;
+}
+.ticket.proof .ticket-result {
+  background: #f1faf5;
+}
+.ticket.warn .ticket-result {
+  background: #fff7ed;
+}
+.ticket.bad .ticket-result {
+  background: #fff5f4;
+}
+.ticket.muted .ticket-result {
+  background: #f6f8fa;
+}
+.print {
+  text-align: center;
+}
+.identicon {
+  display: inline-grid;
+  grid-template-columns: repeat(5, 11px);
+  grid-auto-rows: 11px;
+  padding: 6px;
+  border-radius: 10px;
+  background: hsl(var(--hue) 60% 94%);
+}
+.identicon .on {
+  background: hsl(var(--hue) 62% 38%);
+}
+.seatname {
+  font-size: 38px;
+  font-weight: 800;
   letter-spacing: -0.02em;
+  line-height: 1.15;
 }
 .meta {
   color: var(--muted);
@@ -212,19 +442,20 @@ input:focus-visible {
   background: var(--bad);
 }
 .headline {
-  font-weight: 600;
+  font-weight: 700;
 }
 .detail {
   color: var(--muted);
   margin: 4px 0 12px;
 }
 .action {
-  font-size: 28px;
-  font-weight: 700;
-  margin: 6px 0;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  margin: 2px 0 6px;
 }
 .watchers {
-  margin: 0 0 12px;
+  margin: 0 0 14px;
 }
 .wrow {
   display: flex;
@@ -256,9 +487,29 @@ input:focus-visible {
   color: var(--warn);
   background: #fff7ed;
 }
+
+/* Two wallets side by side, and the watchers. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  margin-bottom: 14px;
+}
+.trio {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.who {
+  font-size: 22px;
+  font-weight: 800;
+}
+.phone-column > .meta {
+  margin-bottom: 10px;
+}
 .wname {
   font-size: 24px;
-  font-weight: 700;
+  font-weight: 800;
 }
 .card.watcher {
   margin-bottom: 0;
@@ -269,15 +520,28 @@ input:focus-visible {
 .empty {
   color: var(--muted);
 }
-a {
-  color: var(--ok);
+
+/* The door scanner is a dark screen, like a handheld. */
+.door {
+  background: #0b1020;
 }
-@media (max-width: 600px) {
-  .seats {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
+.door .empty {
+  color: #aab3c5;
+  font-size: 20px;
+  text-align: center;
+  padding: 60px 0;
+}
+
+@media (max-width: 760px) {
+  .event,
   .pair,
   .trio {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .seats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .hero h1 {
+    font-size: 34px;
   }
 }
