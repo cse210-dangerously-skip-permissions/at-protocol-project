@@ -119,6 +119,61 @@ export const schemaDict = {
       },
     },
   },
+  DevTrustlabReceipt: {
+    lexicon: 1,
+    id: 'dev.trustlab.receipt',
+    defs: {
+      main: {
+        type: 'record',
+        description:
+          "A witness's signed statement that it observed a publisher's stream head. Record keys are deterministic per publisher, stream, and commit revision.",
+        key: 'any',
+        record: {
+          type: 'object',
+          required: [
+            'did',
+            'stream',
+            'seq',
+            'headCid',
+            'commitCid',
+            'observedAt',
+          ],
+          properties: {
+            did: {
+              type: 'string',
+              format: 'did',
+              description: 'DID of the publisher whose head was observed.',
+            },
+            stream: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 32,
+            },
+            seq: {
+              type: 'integer',
+              minimum: 1,
+            },
+            headCid: {
+              type: 'string',
+              format: 'cid',
+              description: "CID of the publisher's head record.",
+            },
+            commitCid: {
+              type: 'string',
+              format: 'cid',
+              description:
+                "CID of the publisher's signed repo commit that contained the head.",
+            },
+            observedAt: {
+              type: 'string',
+              format: 'datetime',
+              description: "Time the witness observed the publisher's commit.",
+            },
+          },
+        },
+      },
+    },
+  },
 } as const satisfies Record<string, LexiconDoc>
 export const schemas = Object.values(schemaDict) satisfies LexiconDoc[]
 export const lexicons: Lexicons = new Lexicons(schemas)
@@ -154,4 +209,5 @@ export function validate(
 export const ids = {
   DevTrustlabEvent: 'dev.trustlab.event',
   DevTrustlabHead: 'dev.trustlab.head',
+  DevTrustlabReceipt: 'dev.trustlab.receipt',
 } as const

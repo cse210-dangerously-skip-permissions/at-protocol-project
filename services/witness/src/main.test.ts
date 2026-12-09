@@ -6,8 +6,12 @@ import { DEFAULT_DB, main, parseWitnessArgs } from "./main.js";
 const lib = vi.hoisted(() => ({
   stop: vi.fn(async () => {}),
   startWitness: vi.fn(),
+  createReceiptWriter: vi.fn(async () => ({ publish: vi.fn(async () => {}) })),
 }));
 vi.mock("./witness.js", () => ({ startWitness: lib.startWitness }));
+vi.mock("./receipts.js", () => ({
+  createReceiptWriter: lib.createReceiptWriter,
+}));
 vi.mock("@trustlab/contracts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@trustlab/contracts")>()),
   loadLocalEnv: (): Partial<LocalEnv> => ({
@@ -21,6 +25,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   lib.startWitness.mockReset();
+  lib.createReceiptWriter.mockClear();
   lib.stop.mockClear();
 });
 
@@ -76,4 +81,23 @@ test("captures the publisher's heads and serves them until Ctrl+C", async () => 
   expect(await running).toBe(0);
   expect(lib.stop).toHaveBeenCalledOnce();
   await expect(fetch(url)).rejects.toThrow();
+});
+
+test("publishes receipts when WITNESS_PUBLISH_RECEIPTS is enabled", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const receiptWriter = { publish: vi.fn(async () => {}) };
+  lib.createReceiptWriter.mockResolvedValue(receiptWriter);
+  lib.startWitness.mockReturnValue({ stop: lib.stop });
+  vi.stubEnv("WITNESS_PORT", "0");
+  vi.stubEnv("WITNESS_PUBLISH_RECEIPTS", "true");
+
+  const running = main([]);
+  await vi.waitFor(() =>
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("/checkpoints")),
+  );
+
+  expect(lib.createReceiptWriter).toHaveBeenCalledOnce();
+  expect(lib.startWitness.mock.calls[0]?.[0]).toMatchObject({ receiptWriter });
+  process.emit("SIGINT");
+  expect(await running).toBe(0);
 });

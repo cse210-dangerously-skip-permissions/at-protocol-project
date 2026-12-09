@@ -7,13 +7,13 @@ Shared types, record keys, and runtime validators. This is the only code the ser
 
 ## What's in it
 
-| File              | Exports                                                                                                                                        |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/keys.ts`     | `EVENT_NSID`, `HEAD_NSID`, and the record keys: `eventRkey`, `headRkey`, `parseEventRkey`, `parseHeadRkey`, `isStreamName`, `isSeq`            |
-| `src/types.ts`    | `EventRecord`, `HeadRecord`, `Payload`, `StoredEvent`, `ConsumerCheckpoint`, `Verdict`, `WitnessCheckpoint`, `CheckpointsResponse`, `LocalEnv` |
-| `src/validate.ts` | `parseEventRecord`, `parseHeadRecord`, `parseWitnessCheckpoint`, `parseCheckpointsResponse`, `ContractError`                                   |
-| `src/env.ts`      | `loadLocalEnv`, which reads `.env.local`                                                                                                       |
-| `src/generated/`  | Not exported. Record types and Lexicon validators that `npm run codegen` generates from `lexicons/`; `validate.ts` calls them                  |
+| File              | Exports                                                                                                                                                          |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/keys.ts`     | `EVENT_NSID`, `HEAD_NSID`, `RECEIPT_NSID`, and the record keys: `eventRkey`, `headRkey`, `parseEventRkey`, `parseHeadRkey`, `isStreamName`, `isSeq`              |
+| `src/types.ts`    | `EventRecord`, `HeadRecord`, `WitnessReceipt`, `Payload`, `StoredEvent`, `ConsumerCheckpoint`, `Verdict`, `WitnessCheckpoint`, `CheckpointsResponse`, `LocalEnv` |
+| `src/validate.ts` | `parseEventRecord`, `parseHeadRecord`, `parseWitnessReceipt`, `parseWitnessCheckpoint`, `parseCheckpointsResponse`, `ContractError`                              |
+| `src/env.ts`      | `loadLocalEnv`, which reads `.env.local`                                                                                                                         |
+| `src/generated/`  | Not exported. Record types and Lexicon validators that `npm run codegen` generates from `lexicons/`; `validate.ts` calls them                                    |
 
 ```ts
 import {
@@ -32,7 +32,7 @@ const event = parseEventRecord(recordFromTheFirehose, rkey); // throws ContractE
 
 TypeScript types are gone at runtime, so anything read off the network is `unknown` until a `parse*` function has checked it: records from the firehose, `getRepo`, and `getRecord`, and the witness API's response. Call the validator where the data comes in and pass the typed value inward.
 
-`parseEventRecord` and `parseHeadRecord` check the Lexicons in [`lexicons/`](../../lexicons) with the validators generated from them, then the cross-field rules a Lexicon can't express. The Lexicon README lists them.
+`parseEventRecord`, `parseHeadRecord`, and `parseWitnessReceipt` check the Lexicons in [`lexicons/`](../../lexicons) with the validators generated from them, then apply the cross-field rules a Lexicon can't express. The Lexicon README lists them.
 
 The validators check one record's shape. Whether a chain of events is valid, or whether a checkpoint's proof holds, is the auditor's job.
 

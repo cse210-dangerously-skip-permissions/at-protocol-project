@@ -8,6 +8,7 @@ import {
   type WitnessCheckpoint,
 } from "@trustlab/contracts";
 import { type HeadCommit, readHeadCommit, toCheckpoint } from "./capture.js";
+import type { ReceiptWriter } from "./receipts.js";
 
 /** Where checkpoints go. #48's `CheckpointStore` fits this. */
 export interface WitnessStore {
@@ -23,6 +24,8 @@ export interface WitnessOptions {
   store: WitnessStore;
   /** Which publisher DIDs to watch. */
   allow: (did: string) => boolean;
+  /** Publish receipts when supplied. Omitted for ordinary witness processes. */
+  receiptWriter?: ReceiptWriter;
 }
 
 /** A running witness. */
@@ -97,6 +100,17 @@ export function startWitness(opts: WitnessOptions): RunningWitness {
       `witness: ${result} did=${cp.did} stream=${cp.stream} seq=${cp.seq} rev=${cp.rev}`,
       console.log,
     );
+    if (result === "stored") {
+      if (opts.receiptWriter !== undefined) {
+        void opts.receiptWriter.publish(cp).catch((error: unknown) => {
+          log(
+            "witness",
+            `witness: receipt not published did=${cp.did} stream=${cp.stream} seq=${cp.seq}: ${inspect(error)}`,
+            console.error,
+          );
+        });
+      }
+    }
   }
 
   const reading = (async () => {
