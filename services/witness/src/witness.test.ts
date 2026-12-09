@@ -23,12 +23,18 @@ import { startWitness } from "./witness.js";
 // lookup on PLC.
 const lib = vi.hoisted(() => ({
   frames: [] as unknown[],
+  subscriptionError: undefined as Error | undefined,
   resolveKey: vi.fn<(did: string, force?: boolean) => Promise<string>>(),
 }));
 vi.mock("@atproto/xrpc-server", () => ({
   Subscription: class {
+    constructor(
+      private readonly options: { validate: (value: unknown) => unknown },
+    ) {}
+
     async *[Symbol.asyncIterator]() {
-      yield* lib.frames;
+      for (const frame of lib.frames) yield this.options.validate(frame);
+      if (lib.subscriptionError) throw lib.subscriptionError;
     }
   },
 }));
@@ -53,6 +59,7 @@ let frame: Record<string, unknown>;
 let headCid: string;
 let added: WitnessCheckpoint[];
 let receipts: WitnessCheckpoint[];
+let receiptWriterFailure: Error | undefined;
 
 /**
  * A secp256k1 key derived from a label, so tests need no random keys.
@@ -89,6 +96,7 @@ async function runWithResult(
     allow: (did) => did === DID,
     receiptWriter: {
       publish: async (checkpoint) => {
+        if (receiptWriterFailure) throw receiptWriterFailure;
         receipts.push(checkpoint);
       },
     },
@@ -134,8 +142,10 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   lib.resolveKey.mockReset().mockResolvedValue(key.did());
+  lib.subscriptionError = undefined;
   added = [];
   receipts = [];
+  receiptWriterFailure = undefined;
 });
 
 afterEach(() => {
@@ -165,6 +175,18 @@ test("does not publish another receipt for a duplicate checkpoint", async () => 
 
   expect(added).toHaveLength(1);
   expect(receipts).toEqual([]);
+});
+
+test("keeps a verified checkpoint when receipt publication fails", async () => {
+  receiptWriterFailure = new Error("PDS unavailable");
+
+  await run(frame);
+
+  expect(added).toHaveLength(1);
+  expect(receipts).toEqual([]);
+  expect(console.error).toHaveBeenCalledWith(
+    expect.stringContaining("witness: receipt not published"),
+  );
 });
 
 test("logs and stores nothing when one byte of the frame is changed", async () => {
@@ -218,5 +240,27 @@ test("ignores other DIDs and skips malformed frames", async () => {
   expect(added).toHaveLength(1);
   expect(console.error).toHaveBeenCalledWith(
     expect.stringContaining("witness: skipped frame:"),
+  );
+});
+
+test("logs subscription failures unless shutdown was requested", async () => {
+  lib.subscriptionError = new Error("PDS stream failed");
+  const witness = startWitness({
+    env,
+    store: {
+      add: (checkpoint) => {
+        added.push(checkpoint);
+        return "stored";
+      },
+    },
+    allow: (did) => did === DID,
+    receiptWriter: { publish: async () => {} },
+  });
+
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await witness.stop();
+
+  expect(console.error).toHaveBeenCalledWith(
+    expect.stringContaining("witness: subscription: Error: PDS stream failed"),
   );
 });

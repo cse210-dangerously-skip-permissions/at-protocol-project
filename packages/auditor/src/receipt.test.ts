@@ -70,6 +70,17 @@ test("rejects a receipt absent from the signed repo", async () => {
   ).resolves.toBe(false);
 });
 
+test("requires a witness DID and signing key", async () => {
+  const proof = await fixture();
+
+  await expect(
+    verifyReceipt(receipt, proof.car, "", proof.signingKey),
+  ).resolves.toBe(false);
+  await expect(
+    verifyReceipt(receipt, proof.car, WITNESS_DID, ""),
+  ).resolves.toBe(false);
+});
+
 test("rejects a repo signed for another DID or key", async () => {
   const proof = await fixture();
 
