@@ -1,4 +1,4 @@
-import { addToWallet, api, el } from "./common.js";
+import { addToWallet, api, AS, el, withAs } from "./common.js";
 
 const seats = document.getElementById("seats");
 const banner = document.getElementById("banner");
@@ -7,6 +7,11 @@ const go = document.getElementById("go");
 const holder = document.getElementById("holder");
 let picked;
 let online = false;
+
+// With ?as=<name>, this tab is that buyer: their name is filled in, and the
+// ticket goes to their own wallet.
+if (AS !== "") holder.value = AS;
+document.getElementById("wallet").href = withAs("/wallet");
 
 function say(text, error = false) {
   message.textContent = text;

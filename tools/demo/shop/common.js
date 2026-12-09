@@ -1,20 +1,43 @@
-// Shared by the shop, wallet, and door pages.
+// Shared by the shop, wallet, door, watchers, and side-by-side pages.
 
-/** Where this browser keeps its buyer's tickets: one profile is one phone. */
-const WALLET_KEY = "trustlab-wallet";
+const QUERY = new URLSearchParams(document.location.search);
 
-/** The buyer's tickets, as the shop returned them. */
-export function loadWallet() {
+/**
+ * The buyer this page plays, from `?as=`. One browser profile is one phone;
+ * `?as=` keeps a separate wallet per name, so one browser can show two.
+ */
+export const AS = (QUERY.get("as") ?? "").trim();
+
+/** A value from this page's address, such as `?a=Riley`. */
+export function param(name) {
+  return (QUERY.get(name) ?? "").trim();
+}
+
+/** A link to another page that keeps this page's buyer. */
+export function withAs(path) {
+  return AS === "" ? path : `${path}?as=${encodeURIComponent(AS)}`;
+}
+
+/** Where this browser keeps one buyer's tickets. */
+function walletKey(as) {
+  return as === "" ? "trustlab-wallet" : `trustlab-wallet:${as}`;
+}
+
+/** A buyer's tickets, as the shop returned them. */
+export function loadWallet(as = AS) {
   try {
-    return JSON.parse(localStorage.getItem(WALLET_KEY) ?? "[]");
+    return JSON.parse(localStorage.getItem(walletKey(as)) ?? "[]");
   } catch {
     return [];
   }
 }
 
-/** Keep one more ticket in this browser's wallet. */
-export function addToWallet(ticket) {
-  localStorage.setItem(WALLET_KEY, JSON.stringify([...loadWallet(), ticket]));
+/** Keep one more ticket in a buyer's wallet. */
+export function addToWallet(ticket, as = AS) {
+  localStorage.setItem(
+    walletKey(as),
+    JSON.stringify([...loadWallet(as), ticket]),
+  );
 }
 
 /** How each check result is shown. */
@@ -54,4 +77,43 @@ export function el(tag, className, text) {
 /** A CID short enough to read aloud. */
 export function short(cid) {
   return cid.startsWith("bafyrei") ? cid.slice(7, 13) : cid.slice(0, 6);
+}
+
+/**
+ * The watchers behind a ticket check, one mark each: which hold a signed
+ * snapshot of this exact ticket and, for a ticket issued second, which hold
+ * the different ticket with the same number from before.
+ */
+export function watcherRows(check) {
+  const rows = el("div", "watchers");
+  const names = check.watchers ?? [];
+  if (names.length === 0) return rows;
+  const line = (caption, held, tone) => {
+    const row = el("div", "wrow");
+    row.append(el("div", "wcaption", caption));
+    for (const name of names) {
+      const has = held.includes(name);
+      row.append(
+        el("span", has ? `w ${tone}` : "w", `${has ? "✓" : "–"} ${name}`),
+      );
+    }
+    return row;
+  };
+  rows.append(
+    line(
+      "Watchers holding a signed snapshot of this ticket",
+      check.witnesses ?? [],
+      "held",
+    ),
+  );
+  if (check.status === "second" && (check.different ?? []).length > 0) {
+    rows.append(
+      line(
+        "Watchers holding a different ticket with this number from before",
+        check.different,
+        "other",
+      ),
+    );
+  }
+  return rows;
 }

@@ -60,6 +60,11 @@ export interface TicketCheck {
   detail: string;
   /** Watchers holding a verified snapshot of this exact ticket. */
   witnesses: string[];
+  /**
+   * Watchers holding a verified snapshot of a different ticket with this
+   * number. For a `second` ticket, that other ticket came before it.
+   */
+  different: string[];
 }
 
 const plural = (names: string[]) =>
@@ -91,6 +96,7 @@ export async function checkTicket(
       headline: "This copy doesn't match its own fingerprint",
       detail: "The ticket was changed after it was issued.",
       witnesses: [],
+      different: [],
     };
   }
   const sawMine: string[] = [];
@@ -114,6 +120,7 @@ export async function checkTicket(
       }
     }
   }
+  const different = sawOther.map((other) => other.name);
   const seen = sawMine.length > 0;
   const seenLine = seen
     ? `${plural(sawMine)} a signed snapshot of it, and this copy matches.`
@@ -125,6 +132,7 @@ export async function checkTicket(
       headline: "Can't reach the organizer",
       detail: seenLine,
       witnesses: sawMine,
+      different,
     };
   }
   const now = current.find((event) => event.seq === ticket.seq);
@@ -134,8 +142,9 @@ export async function checkTicket(
       return {
         status: "second",
         headline: "Issued after the record went backwards",
-        detail: `${plural(sawOther.map((o) => o.name))} a different ticket #${ticket.seq} from earlier (${shortCid(other.cid)}). This one replaced it.`,
+        detail: `${plural(different)} a different ticket #${ticket.seq} from earlier (${shortCid(other.cid)}). This one replaced it.`,
         witnesses: sawMine,
+        different,
       };
     }
     return {
@@ -143,6 +152,7 @@ export async function checkTicket(
       headline: "Valid",
       detail: `In the organizer's record. ${seenLine}`,
       witnesses: sawMine,
+      different,
     };
   }
   const what =
@@ -155,6 +165,7 @@ export async function checkTicket(
       headline: "Issued first, then lost by the organizer",
       detail: `The organizer's record ${what}. ${seenLine}`,
       witnesses: sawMine,
+      different,
     };
   }
   return {
@@ -162,5 +173,6 @@ export async function checkTicket(
     headline: "Not in the record, and nothing proves it",
     detail: `The organizer's record ${what}, and no watcher saw this ticket.`,
     witnesses: [],
+    different,
   };
 }

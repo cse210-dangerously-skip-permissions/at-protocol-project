@@ -4,8 +4,8 @@
   --line: #c4d7e8;
   --wash: #f1f7fc;
   --ok: #0a6aa1;
-  --proof: #b84a00;
-  --warn: #7a4a00;
+  --proof: #0b7a4b;
+  --warn: #b45309;
   --bad: #b42318;
   font:
     17px/1.5 Inter,
@@ -42,6 +42,27 @@ main {
 .phone {
   max-width: 440px;
 }
+.wide {
+  max-width: 1120px;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  margin-bottom: 8px;
+}
+.trio {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.who {
+  font-size: 22px;
+  font-weight: 700;
+}
+.phone-column > .meta {
+  margin-bottom: 10px;
+}
 .banner {
   border-radius: 10px;
   padding: 12px 16px;
@@ -53,8 +74,8 @@ main {
   color: var(--muted);
 }
 .banner.paused {
-  background: #fff3ea;
-  color: var(--proof);
+  background: #fff7ed;
+  color: var(--warn);
 }
 .seats {
   display: grid;
@@ -143,11 +164,14 @@ input:focus-visible {
 }
 .card.proof {
   border-color: var(--proof);
-  background: #fff8f3;
+  background: #f1faf5;
 }
 .card.warn {
   border-color: var(--warn);
-  background: #fffaf0;
+  background: #fff7ed;
+}
+.card.muted {
+  background: #f6f8fa;
 }
 .card.bad {
   border-color: var(--bad);
@@ -168,10 +192,10 @@ input:focus-visible {
 .chip {
   display: inline-block;
   margin: 10px 0 4px;
-  padding: 3px 10px;
+  padding: 4px 14px;
   border-radius: 999px;
   font-weight: 700;
-  font-size: 15px;
+  font-size: 18px;
   color: #fff;
   background: var(--muted);
 }
@@ -199,6 +223,49 @@ input:focus-visible {
   font-weight: 700;
   margin: 6px 0;
 }
+.watchers {
+  margin: 0 0 12px;
+}
+.wrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.wcaption {
+  flex: 1 0 100%;
+  color: var(--muted);
+  font-size: 14px;
+}
+.w {
+  padding: 2px 10px;
+  border-radius: 8px;
+  border: 1.5px solid var(--line);
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 15px;
+  background: #fff;
+}
+.w.held {
+  border-color: var(--proof);
+  color: var(--proof);
+  background: #f1faf5;
+}
+.w.other {
+  border-color: var(--warn);
+  color: var(--warn);
+  background: #fff7ed;
+}
+.wname {
+  font-size: 24px;
+  font-weight: 700;
+}
+.card.watcher {
+  margin-bottom: 0;
+}
+.card.watcher .detail {
+  margin-bottom: 0;
+}
 .empty {
   color: var(--muted);
 }
@@ -208,5 +275,9 @@ a {
 @media (max-width: 600px) {
   .seats {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .pair,
+  .trio {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -101,6 +101,7 @@ describe("checkTicket", () => {
     expect(check).toMatchObject({
       status: "valid",
       witnesses: ["Venue", "Fan"],
+      different: [],
     });
     expect(check.detail).toBe(
       "In the organizer's record. Venue, Fan hold a signed snapshot of it, and this copy matches.",
@@ -149,7 +150,11 @@ describe("checkTicket", () => {
       [sawMine("Venue"), late],
       valid,
     );
-    expect(check).toMatchObject({ status: "second", witnesses: ["Late"] });
+    expect(check).toMatchObject({
+      status: "second",
+      witnesses: ["Late"],
+      different: ["Venue"],
+    });
     expect(check.detail).toBe(
       "Venue holds a different ticket #6 from earlier (mineaa). This one replaced it.",
     );

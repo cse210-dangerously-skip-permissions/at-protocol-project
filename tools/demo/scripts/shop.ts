@@ -23,7 +23,7 @@ import {
 import { extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { CheckpointVerifier } from "@trustlab/auditor";
-import { eventRkey, parseEventRecord } from "@trustlab/contracts";
+import { eventRkey, parseEventRecord, type Verdict } from "@trustlab/contracts";
 import {
   publishEvent,
   readEvent,
@@ -33,10 +33,12 @@ import {
 import {
   auditLines,
   checkTicket,
+  explainVerdict,
   type HeldTicket,
   soldSeats,
   TICKET_STREAM,
   ticketPayload,
+  verdictLabel,
 } from "../src/index.js";
 import { DemoStack } from "./demo-stack.js";
 import { bold, dim, ROOT } from "./shared.js";
@@ -109,17 +111,65 @@ async function sell(seat: string, holder: string): Promise<HeldTicket> {
  * Check a held ticket against the watchers and the current record.
  *
  * @param ticket - The holder's copy.
- * @returns What the check found.
+ * @returns What the check found, and the name of every watcher asked.
  */
 async function check(ticket: HeldTicket) {
   const { events } = await stack.read(TICKET_STREAM);
-  return checkTicket(
+  const answers = await stack.ask(TICKET_STREAM);
+  const found = await checkTicket(
     ticket,
     await recordCid(ticket.record),
     events,
-    await stack.ask(TICKET_STREAM),
+    answers,
     verify,
   );
+  return { ...found, watchers: answers.map((answer) => answer.name) };
+}
+
+/**
+ * A verdict as the pages show it: the parts, the label, and a plain sentence.
+ *
+ * @param verdict - The verdict.
+ * @returns The verdict for JSON.
+ */
+function verdictRow(verdict: Verdict) {
+  return {
+    verdict: verdict.verdict,
+    reason: verdict.reason,
+    evidence: verdict.evidence ?? null,
+    label: verdictLabel(verdict),
+    text: explainVerdict(verdict),
+  };
+}
+
+/**
+ * What every watcher says about the ticket record now: the `audit` command
+ * as JSON, for the watchers page and for anything drawn outside this repo.
+ *
+ * @returns Each watcher's verdict and the combined one, or `online: false`
+ *   while the organizer cannot be read.
+ */
+async function watcherVerdicts() {
+  const offline = {
+    online: false,
+    watchers: stack.watchers.map(({ name }) => ({ name })),
+    combined: null,
+  };
+  if (incident || stack.pdsDown) return offline;
+  try {
+    const audit = await stack.audit(TICKET_STREAM);
+    return {
+      online: true,
+      watchers: audit.perWatcher.map((watcher) => ({
+        name: watcher.name,
+        snapshots: watcher.checkpoints ?? null,
+        ...verdictRow(watcher.verdict),
+      })),
+      combined: verdictRow(audit.combined),
+    };
+  } catch {
+    return offline;
+  }
 }
 
 /**
@@ -190,10 +240,17 @@ const ROUTES: Record<string, string> = {
   "/shop": "shop.html",
   "/wallet": "wallet.html",
   "/door": "door.html",
+  "/both": "both.html",
+  "/watchers": "watchers.html",
 };
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://shop");
+  // Reads are open to pages on other origins, so a visual built outside this
+  // repo can show live data. Nothing that changes the shop is.
+  if (req.method === "GET" && url.pathname.startsWith("/api/")) {
+    res.setHeader("access-control-allow-origin", "*");
+  }
   try {
     if (req.method === "GET" && url.pathname === "/api/state") {
       const { events } = await stack.read(TICKET_STREAM);
@@ -260,6 +317,9 @@ const server = createServer(async (req, res) => {
       presented.splice(6);
       return json(res, 200, { ok: true });
     }
+    if (req.method === "GET" && url.pathname === "/api/audit") {
+      return json(res, 200, await watcherVerdicts());
+    }
     if (req.method === "GET" && url.pathname === "/api/door") {
       const scans = await Promise.all(
         presented.map(async (scan) => ({
@@ -301,6 +361,8 @@ ${bold("Ready.")} Seats A1-A8 are sold, and the nightly backup is taken.
   Shop:  http://localhost:${PORT}/shop
   Wallet http://localhost:${PORT}/wallet   (each browser profile is one buyer's phone)
   Door:  http://localhost:${PORT}/door
+  Watchers: http://localhost:${PORT}/watchers
+  Two buyers in one browser: /shop?as=Riley and /shop?as=Jordan, then /both?a=Riley&b=Jordan
 Commands: restore, backup, audit, careful on|off, quit`);
 
 const ops = createInterface({
