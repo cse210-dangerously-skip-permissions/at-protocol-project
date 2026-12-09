@@ -83,7 +83,7 @@ The same reasoning applies to more than one witness, which is out of scope for P
 
 ### Witness receipts
 
-With one honest witness that the consumer queries directly, every checkpoint is checked against the publisher's signature. A receipt adds a witness-signed statement of which publisher head it observed and when, which can be checked against the witness DID. WIT-6 (#77) publishes receipts in the witness's own repo; the publisher checkpoint remains the proof of the publisher's head. Receipts do not add quorum or make witness storage append-only. What the witness stores is decided in ADR-008 (#66).
+With one honest witness that the consumer queries directly, every checkpoint is checked against the publisher's signature. An opt-in receipt adds a witness-signed statement of which publisher head it observed and when, checkable against the witness DID. WIT-6 (#77) publishes receipts in the witness's own repo; the publisher checkpoint remains the proof of the publisher's head. On the local stack the witness account lives on the publisher's PDS, which also holds the witness signing key, so this receipt proves nothing against a dishonest PDS. Independent evidence requires the witness to run on its own PDS. Receipts do not add quorum or make witness storage append-only. What the witness stores is decided in ADR-008 (#66).
 
 ## Alternatives considered
 

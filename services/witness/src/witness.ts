@@ -8,7 +8,7 @@ import {
   type WitnessCheckpoint,
 } from "@trustlab/contracts";
 import { type HeadCommit, readHeadCommit, toCheckpoint } from "./capture.js";
-import { createReceiptWriter, type ReceiptWriter } from "./receipts.js";
+import type { ReceiptWriter } from "./receipts.js";
 
 /** Where checkpoints go. #48's `CheckpointStore` fits this. */
 export interface WitnessStore {
@@ -24,7 +24,7 @@ export interface WitnessOptions {
   store: WitnessStore;
   /** Which publisher DIDs to watch. */
   allow: (did: string) => boolean;
-  /** Optional receipt writer, primarily for tests. Defaults to the witness's AT repo. */
+  /** Publish receipts when supplied. Omitted for ordinary witness processes. */
   receiptWriter?: ReceiptWriter;
 }
 
@@ -60,7 +60,6 @@ export function startWitness(opts: WitnessOptions): RunningWitness {
     didCache: new MemoryCache(),
   });
   const abort = new AbortController();
-  let receiptWriter: Promise<ReceiptWriter> | undefined;
   const sub = new Subscription<unknown>({
     service: env.PDS_URL.replace(/^http/, "ws"),
     method: "com.atproto.sync.subscribeRepos",
@@ -102,17 +101,14 @@ export function startWitness(opts: WitnessOptions): RunningWitness {
       console.log,
     );
     if (result === "stored") {
-      try {
-        receiptWriter ??= Promise.resolve(
-          opts.receiptWriter ?? (await createReceiptWriter(env)),
-        );
-        await (await receiptWriter).publish(cp);
-      } catch (error) {
-        log(
-          "witness",
-          `witness: receipt not published did=${cp.did} stream=${cp.stream} seq=${cp.seq}: ${inspect(error)}`,
-          console.error,
-        );
+      if (opts.receiptWriter !== undefined) {
+        void opts.receiptWriter.publish(cp).catch((error: unknown) => {
+          log(
+            "witness",
+            `witness: receipt not published did=${cp.did} stream=${cp.stream} seq=${cp.seq}: ${inspect(error)}`,
+            console.error,
+          );
+        });
       }
     }
   }

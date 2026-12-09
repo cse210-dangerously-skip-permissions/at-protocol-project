@@ -54,7 +54,7 @@ The proof is checked against `signingKey`, the key the witness stored. ADR-003 r
 
 ## Witness receipts
 
-`verifyReceipt(record, witnessRepoCar, witnessDid, signingKey)` checks that a `dev.trustlab.receipt` record is present in a repo CAR whose signed commit names `witnessDid` and verifies with `signingKey`. Resolve that key from the witness DID document; do not trust a key supplied by the receipt or repo. The CAR must be a snapshot containing the receipt. The witness publishes receipts into its own repo after it stores a new verified checkpoint.
+`verifyReceipt(record, witnessRepoCar, witnessDid, signingKey)` checks that a `dev.trustlab.receipt` record is present in a repo CAR whose signed commit names `witnessDid` and verifies with `signingKey`. Resolve that key from the witness DID document; do not trust a key supplied by the receipt or repo. The CAR must be a snapshot containing the receipt. The witness publishes receipts into its own repo after it stores a new verified checkpoint. Verification currently needs the full witness repo CAR, so transfer and verification costs grow with the witness repo.
 
 ## Tampered-commit fixtures
 

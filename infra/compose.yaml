@@ -81,6 +81,7 @@ services:
       PDS_URL: http://pds:2583
       PLC_URL: http://plc:2582
       WITNESS_HOST: 0.0.0.0
+      WITNESS_PUBLISH_RECEIPTS: "true"
     depends_on:
       pds:
         condition: service_healthy

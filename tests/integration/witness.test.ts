@@ -62,9 +62,6 @@ beforeAll(async () => {
     env,
     store: { add: (cp) => (added.push(cp), "stored") },
     allow: (did) => did === env.PUBLISHER_DID,
-    // stack:up also runs the real witness, which writes the receipt tested
-    // below. Keep this in-process witness focused on collecting checkpoints.
-    receiptWriter: { publish: async () => {} },
   });
   // The feed starts at the live tail, so let the socket open before writing.
   await new Promise((resolve) => setTimeout(resolve, 1000));

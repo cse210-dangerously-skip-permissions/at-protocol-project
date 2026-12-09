@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { AtpAgent } from "@atproto/api";
 import {
   parseWitnessReceipt,
@@ -47,9 +48,13 @@ export async function createReceiptWriter(
         commitCid: checkpoint.commitCid,
         observedAt: checkpoint.observedAt,
       });
+      const rkey = `r${createHash("sha256")
+        .update(`${receipt.did}\0${receipt.stream}\0${checkpoint.rev}`)
+        .digest("hex")}`;
       await agent.com.atproto.repo.createRecord({
         repo: env.WITNESS_DID,
         collection: RECEIPT_NSID,
+        rkey,
         record: { ...receipt },
       });
     },

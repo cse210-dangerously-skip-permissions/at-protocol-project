@@ -1,4 +1,5 @@
 import type { LocalEnv, WitnessCheckpoint } from "@trustlab/contracts";
+import { createHash } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -57,6 +58,9 @@ test("publishes a receipt to the witness's own repo", async () => {
   expect(api.createRecord).toHaveBeenCalledWith({
     repo: env.WITNESS_DID,
     collection: "dev.trustlab.receipt",
+    rkey: `r${createHash("sha256")
+      .update(`${checkpoint.did}\0${checkpoint.stream}\0${checkpoint.rev}`)
+      .digest("hex")}`,
     record: {
       $type: "dev.trustlab.receipt",
       did: checkpoint.did,

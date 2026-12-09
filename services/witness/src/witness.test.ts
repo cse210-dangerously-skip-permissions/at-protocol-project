@@ -84,6 +84,14 @@ async function runWithResult(
   result: "stored" | "duplicate",
   ...frames: unknown[]
 ): Promise<void> {
+  await runWithOptions(result, true, ...frames);
+}
+
+async function runWithOptions(
+  result: "stored" | "duplicate",
+  withReceiptWriter: boolean,
+  ...frames: unknown[]
+): Promise<void> {
   lib.frames = frames;
   await startWitness({
     env,
@@ -94,12 +102,16 @@ async function runWithResult(
       },
     },
     allow: (did) => did === DID,
-    receiptWriter: {
-      publish: async (checkpoint) => {
-        if (receiptWriterFailure) throw receiptWriterFailure;
-        receipts.push(checkpoint);
-      },
-    },
+    ...(withReceiptWriter
+      ? {
+          receiptWriter: {
+            publish: async (checkpoint: WitnessCheckpoint) => {
+              if (receiptWriterFailure) throw receiptWriterFailure;
+              receipts.push(checkpoint);
+            },
+          },
+        }
+      : {}),
   }).stop();
 }
 
@@ -172,6 +184,13 @@ test("stores a checkpoint of a head update that verifies offline", async () => {
 
 test("does not publish another receipt for a duplicate checkpoint", async () => {
   await runWithResult("duplicate", frame);
+
+  expect(added).toHaveLength(1);
+  expect(receipts).toEqual([]);
+});
+
+test("does not publish receipts when no writer is configured", async () => {
+  await runWithOptions("stored", false, frame);
 
   expect(added).toHaveLength(1);
   expect(receipts).toEqual([]);
