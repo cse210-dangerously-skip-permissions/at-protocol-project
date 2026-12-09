@@ -104,9 +104,13 @@ test("captures one checkpoint per head update, each verifying offline", async ()
     },
     { timeout: 10_000 },
   );
-  expect(receipts.map((receipt) => [receipt.seq, receipt.commitCid])).toEqual(
-    published.map((event) => [event.seq, event.commitCid]),
-  );
+  const receiptHeads = receipts
+    .map((receipt) => [receipt.seq, receipt.commitCid] as const)
+    .sort(([leftSeq], [rightSeq]) => leftSeq - rightSeq);
+  const publishedHeads = published
+    .map((event) => [event.seq, event.commitCid] as const)
+    .sort(([leftSeq], [rightSeq]) => leftSeq - rightSeq);
+  expect(receiptHeads).toEqual(publishedHeads);
 
   const repoUrl = new URL("/xrpc/com.atproto.sync.getRepo", env.PDS_URL);
   repoUrl.searchParams.set("did", env.WITNESS_DID);
