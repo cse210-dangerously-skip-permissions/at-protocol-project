@@ -125,3 +125,7 @@ Before a mismatch counts against the hypothesis, rule out a harness bug: rerun t
 - #97 records every measurement above for all three runs and keeps failed runs in the table.
 - #98 compares each prediction with its result, including the overhead ranges, and reports the AT claim even if the result is negative.
 - The DID-only onboarding comparison has no ticket. Unless one is added, #98 describes it qualitatively and the results do not claim a measured onboarding advantage.
+
+## Outcome
+
+The verdict predictions held: all 72 runs matched, and the witness and integrity claims were supported for the measured scenarios. The overhead predictions held only in part. A1 proof size was smaller than predicted (769 B median versus 1–3 KB), and A1 verification was 2.66 ms per checkpoint; S1 verification was slower than predicted at 1.79 ms. Rebuild times were within the predicted absolute range, though the A1/S0 ratio was 3.4×. Thus the decision to compare equivalent witnessed setups produced consistent verdicts, but several cost estimates need recalibration for this workload. The results and measurement caveats are recorded in [docs/results.md](../results.md).

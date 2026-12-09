@@ -19,3 +19,7 @@ What else was on the table and why it lost.
 ## Consequences
 
 What this changes for the code, the team, and future decisions.
+
+## Outcome
+
+After implementation or evaluation, what happened? State whether the decision held and link to the evidence. Record any unresolved gaps.
