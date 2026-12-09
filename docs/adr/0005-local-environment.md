@@ -29,3 +29,7 @@ Keep the project's PDS private. Use one throwaway account on a hosted PDS for th
 Consumers read the local PDS firehose directly. A single PDS without a relay cannot test federation or relay delivery. The stack uses plain HTTP and skips OAuth. Its `.test` handles do not resolve through public DNS.
 
 Hosted smoke test date and result — pending [#74](https://github.com/cse210-dangerously-skip-permissions/at-protocol-project/issues/74).
+
+## Outcome
+
+The pinned Docker Compose PDS and PLC have been used for local development, integration coverage, and the AT cells in the [results run](../results.md). The local-environment decision held for repeatable tests and experiments without hosted credentials. The hosted public-network smoke test remains pending under #74, so that part of the decision has not been evaluated.

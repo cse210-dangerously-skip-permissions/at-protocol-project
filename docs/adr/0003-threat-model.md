@@ -106,6 +106,10 @@ With one honest witness that the consumer queries directly, every checkpoint is 
 - `head-behind` and `pds-unreachable` are new reason codes for #79 and #80. `head-behind` goes away once #63 lands. In #68, a signed record at a valid stream record key that fails contract validation yields `conflict`, with reason `invalid-event` for an event or `invalid-head` for a head.
 - Adding more witnesses or sharing checkpoints between consumers requires witness signatures (#77) and a revisit of this ADR.
 
+## Outcome
+
+The verdict rules held in the [results run](../results.md): all 72 runs matched their predicted verdict and reason. A1 detected every witnessed suffix rewrite and truncation, while the control scenarios produced no false conflicts. The single-honest-witness assumption and the limits described above still apply: a rewrite before observation cannot be detected, and historical key rotation remains unresolved and can produce `unknown` (see [Known limitations](../limitations.md)).
+
 ## Amendment (2026-12-05): who acts on a verdict, and several watchers
 
 This amendment records two decisions the demo work (the `demo` branch) relies on. Nothing above changes.

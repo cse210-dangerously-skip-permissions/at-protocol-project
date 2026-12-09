@@ -91,3 +91,7 @@ In both cases the current repo is a valid chain, and nothing in it shows that a 
 - Consumers, recovery, and the auditor order events by `seq`, and treat any update or delete of an event record as evidence to flag (CNS-5), not as a new value to apply.
 - The headline demo is a suffix rewrite or truncation, not an interior edit (ADR-003), since only the former needs the witness.
 - Moving to the public network requires new NSIDs under a domain the team owns. Any change to these rules after the Sprint 2 contract freeze needs an issue and sign-off from every team that reads the records.
+
+## Outcome
+
+The event and head records, deterministic keys, per-stream sequence, and append-only correction and withdrawal behavior are implemented. The chain validator and the [results run](../results.md) support the decision: all 72 verdict runs matched their predictions, including chain-only detection of interior edits and witness detection of consistent suffix rewrites and truncations. The decision held for the tested workload; moving to a public network still requires the project-owned NSIDs described above.

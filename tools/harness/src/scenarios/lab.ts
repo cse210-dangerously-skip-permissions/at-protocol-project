@@ -111,11 +111,11 @@ export interface StartWitnessOptions {
   after?: string;
 }
 
-/** A suite scenario: the steps it takes and the verdicts ADR-007 predicts. */
+/** A lab scenario's steps and any verdicts ADR-007 predicts. */
 export interface LabScenarioDefinition {
   name: string;
-  /** The verdict and reason ADR-007 predicts in each configuration. */
-  expected: Record<RunContext["config"], ExpectedVerdict>;
+  /** The verdict and reason ADR-007 predicts for supported configurations. */
+  expected: Partial<Record<RunContext["config"], ExpectedVerdict>>;
   /** Whether `steps` calls `cutPds`, so the fault tool must be present. */
   needsFault?: boolean;
   /** What the publisher, witness, and network do before the audit. */
