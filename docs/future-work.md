@@ -53,6 +53,20 @@ This needs a second PDS in Compose, services that read the PDS address from the 
 
 The design doc's P0 for the AT claim was to measure onboarding from a DID alone. It was never automated ([architecture.md](architecture.md#where-the-build-differs-from-the-design)), and the results report only what AT costs. Resolving both the PDS address and the key from the DID, then counting the steps and the ways each can fail against S1's hand-configured URL and key, would give the AT claim a measurement that is not a cost.
 
+### 5. A witness anyone can run
+
+Packaging was not a goal of the PoC. The setup goal in the plan was a demo that runs from a fresh clone (#89). The witness already ships as a container: it has a Dockerfile (`services/witness/Dockerfile`) and `stack:up` starts it as a Compose service on port 2590. It only works inside this stack, for three reasons.
+
+- **It reads `.env.local`.** `loadLocalEnv` throws without that file, and only `stack:up` writes it, with the seeded publisher's DID.
+- **It watches exactly one account.** The entry point allows only `PUBLISHER_DID` (item 2).
+- **The image is the whole monorepo.** The Dockerfile copies the repo, installs every workspace, and runs the TypeScript source through `tsx`.
+
+To make it something another person could point at their own PDS, the entry point would take the PDS address, the PLC directory, and the allow rule (one DID, a list, or everyone) from environment variables, and the witness would be built alone into a small image and published. The same goes for the auditor. `@trustlab/auditor` is the part a reader would install: `validateChain`, `compareWithWitness`, and `verifyCheckpoint` make no network calls. Every workspace is `private` at version 0.0.0 today.
+
+- **What it would give:** someone who does not trust a publisher could start their own witness with one command. Every witness we have run so far is our code on our machine, so this is what would make "independent" true.
+- **The record names have to move first.** They are under `dev.trustlab`, a domain we do not own, and ADR-004 requires new names under a domain we control before any record goes to the public network. A witness published before that has nothing to watch outside this stack.
+- **It needs the saved cursor too (#78).** A witness that someone else restarts has to know what it missed.
+
 ### Already tracked
 
 The witness's saved cursor (#78), witness receipts (#77), the hosted smoke test (#74), and key rotation itself (#96).
