@@ -27,3 +27,7 @@ Strict TypeScript (`"strict": true`) for every service, the CLI, and all tests, 
 - Node is fast enough at this scale.
 - There’s a typecheck step (`npm run typecheck`) in CI.
 - Team is comfortable with TypeScript.
+
+## Outcome
+
+The services, tools, tests, and shared contracts are implemented as strict TypeScript packages in the npm-workspaces monorepo ([workspace configuration](../../package.json), [TypeScript configuration](../../tsconfig.json)). The typecheck runs in CI alongside lint and tests, and network records are validated at runtime. The decision held for the project: shared contracts and compile-time checks are used across package boundaries, with no need to split repositories or reimplement the AT Protocol libraries.

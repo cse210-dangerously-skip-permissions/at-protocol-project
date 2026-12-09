@@ -96,3 +96,7 @@ Notes:
 - The verdict, the chain rules, and the witness evidence stay in our code, so a detection result can be traced to our logic and AT's guarantees. This holds only where failures reach our code: until #51 counts the ops `@atproto/sync` drops, a missing event in the consumer view could be a dropped tampered op.
 - When #41 posts its live-stack findings, the `@atproto/sync` and `@atproto/repo` rows are updated. If `blocks` turns out not to be enough for `verifyProofs`, the witness reads the raw frame and that is noted here.
 - Planned rows move to their real tests as #51, #63, and #83 land.
+
+## Outcome
+
+The P0 implementation keeps the event-chain rules, witness storage, and verdict logic in project code, while using AT libraries for protocol operations such as signatures, DID resolution, and repo-proof verification. The [commit fixture tests](../../packages/auditor/src/commit-fixtures.test.ts) exercise real captured commits and tampered proofs, and the results run confirmed the end-to-end behavior. The decision held for the measured experiment. One gap remains in the dependency inventory: raw `subscribeRepos` frame handling is covered by the #46 spike, but the table still has no ongoing automated boundary test for that dependency.
