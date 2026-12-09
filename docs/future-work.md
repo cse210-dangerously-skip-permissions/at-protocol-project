@@ -69,7 +69,7 @@ To make it something another person could point at their own PDS, the entry poin
 
 ### Already tracked
 
-The witness's saved cursor (#78), witness receipts (#77), the hosted smoke test (#74), and key rotation itself (#96).
+The witness's saved cursor (#78), the hosted smoke test (#74), and key rotation itself (#96).
 
 ## Prior art
 

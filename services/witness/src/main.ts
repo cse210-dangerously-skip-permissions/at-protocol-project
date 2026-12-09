@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { createReceiptWriter } from "./receipts.js";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadLocalEnv, log } from "@trustlab/contracts";
@@ -71,10 +72,15 @@ export async function main(argv: readonly string[]): Promise<number> {
     port,
     host: process.env.WITNESS_HOST,
   });
+  const receiptWriter =
+    process.env.WITNESS_PUBLISH_RECEIPTS === "true"
+      ? await createReceiptWriter(env)
+      : undefined;
   const witness = startWitness({
     env,
     store,
     allow: (did) => did === env.PUBLISHER_DID,
+    ...(receiptWriter === undefined ? {} : { receiptWriter }),
   });
   log(
     "witness",

@@ -6,6 +6,7 @@ import {
   parseEventRecord,
   parseHeadRecord,
   parseWitnessCheckpoint,
+  parseWitnessReceipt,
 } from "./validate.js";
 
 const CID = "bafyreidfayvfuwqa7qlnopdjiqrxzs6blmoeu4rujcjtnci5beludirz2a";
@@ -98,6 +99,34 @@ describe("parseHeadRecord", () => {
     expect(() => parseHeadRecord(head, "head-builds")).toThrow(
       "does not match",
     );
+  });
+});
+
+describe("parseWitnessReceipt", () => {
+  const receipt = {
+    $type: "dev.trustlab.receipt",
+    did: "did:plc:publisher",
+    stream: "releases",
+    seq: 2,
+    headCid: CID,
+    commitCid: CID,
+    observedAt: "2026-11-11T18:00:00.000Z",
+  };
+
+  test("accepts a receipt", () => {
+    expect(parseWitnessReceipt(receipt)).toBe(receipt);
+  });
+
+  test.each([
+    ["a malformed DID", { ...receipt, did: "publisher" }, "did"],
+    ["a bad stream", { ...receipt, stream: "bad-stream" }, "stream name"],
+    ["seq zero", { ...receipt, seq: 0 }, "seq"],
+    ["an invalid head CID", { ...receipt, headCid: "nope" }, "headCid"],
+    ["an invalid commit CID", { ...receipt, commitCid: "nope" }, "commitCid"],
+    ["an invalid date", { ...receipt, observedAt: "yesterday" }, "observedAt"],
+  ])("rejects %s", (_name, value, message) => {
+    expect(() => parseWitnessReceipt(value)).toThrow(ContractError);
+    expect(() => parseWitnessReceipt(value)).toThrow(message);
   });
 });
 

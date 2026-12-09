@@ -13,7 +13,13 @@ Captures signed heads and proofs, and serves checkpoints.
 
 `startWitness({ env, store, allow })` (`src/witness.ts`) reads raw `subscribeRepos` frames and turns every head write from an allowed DID into a `WitnessCheckpoint` (`src/capture.ts`). The proof is trimmed to the signed commit, the MST path, and the head record. Each checkpoint must pass `checkCheckpoint` against the key in the publisher's DID document before it is stored; on failure the key is fetched again once, and a checkpoint that still fails is logged and dropped. Checkpoints are never replaced, and a lower seq is stored too, as evidence of a rollback.
 
-`store` is anything with `add(cp)`, such as `CheckpointStore`. Cursor and gap tracking are #78, receipts #77.
+## Receipts
+
+Receipt publishing is opt-in. Set `WITNESS_PUBLISH_RECEIPTS=true` when running `npm run witness` to have the process log in with `WITNESS_DID` and write `dev.trustlab.receipt` records. Their deterministic rkey is derived from publisher DID, stream, and commit revision, so repeated writes of the same observation replace the same record. Writes happen asynchronously and do not block checkpoint capture; errors are logged. The receipt includes the publisher DID, stream, seq, head CID, publisher commit CID, and observed time.
+
+On the local stack, the witness account lives on the publisher's PDS, which also holds its signing key. A receipt there proves nothing against a dishonest PDS; it is independent evidence only when the witness runs on its own PDS. `verifyReceipt` currently reads the full witness repo CAR, whose size grows with each receipt.
+
+`store` is anything with `add(cp)`, such as `CheckpointStore`. Cursor and gap tracking remain tracked as #78.
 
 ## S1: the S0 server as a source
 

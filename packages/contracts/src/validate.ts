@@ -1,7 +1,8 @@
 import type { ValidationResult } from "@atproto/lexicon";
 import { validateRecord as validateEventLexicon } from "./generated/types/dev/trustlab/event.js";
 import { validateRecord as validateHeadLexicon } from "./generated/types/dev/trustlab/head.js";
-import { eventRkey, headRkey, isSeq, isStreamName } from "./keys.js";
+import { validateRecord as validateReceiptLexicon } from "./generated/types/dev/trustlab/receipt.js";
+import { eventRkey, headRkey, isDid, isSeq, isStreamName } from "./keys.js";
 import {
   type CheckpointsResponse,
   EVENT_KINDS,
@@ -9,6 +10,7 @@ import {
   type EventRecord,
   type HeadRecord,
   type WitnessCheckpoint,
+  type WitnessReceipt,
 } from "./types.js";
 
 /** Thrown when a value read off the network does not match its contract. */
@@ -110,6 +112,32 @@ export function parseHeadRecord(value: unknown, rkey?: string): HeadRecord {
     );
   }
   return record;
+}
+
+/**
+ * Validate a witness receipt read from an AT repo.
+ *
+ * Checks the receipt Lexicon and the project-specific DID, stream, and seq
+ * rules. Its record key is a PDS-generated TID and is checked by the repo.
+ *
+ * @param value - The record, with its `$type`.
+ * @returns The same value, typed.
+ * @throws ContractError if the receipt breaks its contract.
+ */
+export function parseWitnessReceipt(value: unknown): WitnessReceipt {
+  const what = "witness receipt";
+  assertLexicon(what, validateReceiptLexicon(value));
+  const receipt = value as WitnessReceipt;
+  if (!isDid(receipt.did)) {
+    throw new ContractError(what, `bad publisher DID "${receipt.did}"`);
+  }
+  if (!isStreamName(receipt.stream)) {
+    throw new ContractError(what, `bad stream name "${receipt.stream}"`);
+  }
+  if (!isSeq(receipt.seq)) {
+    throw new ContractError(what, `seq ${receipt.seq} is out of range`);
+  }
+  return receipt;
 }
 
 const CHECKPOINT_STRING_FIELDS = [

@@ -7,10 +7,11 @@ AT Protocol Lexicon definitions for event and stream-head records.
 
 ## The records
 
-| Lexicon                                         | Record key                                                 | What it is                               |
-| ----------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------- |
-| [`dev.trustlab.event`](dev/trustlab/event.json) | `<stream>-<12-digit seq>`, such as `releases-000000000042` | One event in a stream                    |
-| [`dev.trustlab.head`](dev/trustlab/head.json)   | `head-<stream>`, such as `head-releases`                   | The latest seq and event CID of a stream |
+| Lexicon                                             | Record key                                                                        | What it is                                             |
+| --------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| [`dev.trustlab.event`](dev/trustlab/event.json)     | `<stream>-<12-digit seq>`, such as `releases-000000000042`                        | One event in a stream                                  |
+| [`dev.trustlab.head`](dev/trustlab/head.json)       | `head-<stream>`, such as `head-releases`                                          | The latest seq and event CID of a stream               |
+| [`dev.trustlab.receipt`](dev/trustlab/receipt.json) | Deterministic receipt key derived from publisher DID, stream, and commit revision | Witness-signed statement of an observed publisher head |
 
 An example event at seq 2:
 
