@@ -52,6 +52,7 @@ let key: Secp256k1Keypair;
 let frame: Record<string, unknown>;
 let headCid: string;
 let added: WitnessCheckpoint[];
+let receipts: WitnessCheckpoint[];
 
 /**
  * A secp256k1 key derived from a label, so tests need no random keys.
@@ -69,11 +70,28 @@ function fixedKey(label: string): Promise<Secp256k1Keypair> {
  * @param frames - What the PDS sends.
  */
 async function run(...frames: unknown[]): Promise<void> {
+  await runWithResult("stored", ...frames);
+}
+
+async function runWithResult(
+  result: "stored" | "duplicate",
+  ...frames: unknown[]
+): Promise<void> {
   lib.frames = frames;
   await startWitness({
     env,
-    store: { add: (cp) => (added.push(cp), "stored") },
+    store: {
+      add: (cp) => {
+        added.push(cp);
+        return result;
+      },
+    },
     allow: (did) => did === DID,
+    receiptWriter: {
+      publish: async (checkpoint) => {
+        receipts.push(checkpoint);
+      },
+    },
   }).stop();
 }
 
@@ -117,6 +135,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   lib.resolveKey.mockReset().mockResolvedValue(key.did());
   added = [];
+  receipts = [];
 });
 
 afterEach(() => {
@@ -138,6 +157,14 @@ test("stores a checkpoint of a head update that verifies offline", async () => {
     signingKey: key.did(),
   });
   expect(await checkCheckpoint(cp!)).toEqual({ valid: true });
+  expect(receipts).toEqual([cp]);
+});
+
+test("does not publish another receipt for a duplicate checkpoint", async () => {
+  await runWithResult("duplicate", frame);
+
+  expect(added).toHaveLength(1);
+  expect(receipts).toEqual([]);
 });
 
 test("logs and stores nothing when one byte of the frame is changed", async () => {

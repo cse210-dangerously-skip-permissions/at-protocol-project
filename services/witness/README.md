@@ -13,7 +13,9 @@ Captures signed heads and proofs, and serves checkpoints.
 
 `startWitness({ env, store, allow })` (`src/witness.ts`) reads raw `subscribeRepos` frames and turns every head write from an allowed DID into a `WitnessCheckpoint` (`src/capture.ts`). The proof is trimmed to the signed commit, the MST path, and the head record. Each checkpoint must pass `checkCheckpoint` against the key in the publisher's DID document before it is stored; on failure the key is fetched again once, and a checkpoint that still fails is logged and dropped. Checkpoints are never replaced, and a lower seq is stored too, as evidence of a rollback.
 
-`store` is anything with `add(cp)`, such as `CheckpointStore`. Cursor and gap tracking are #78, receipts #77.
+After storing a new checkpoint, the witness logs in with `WITNESS_DID` and publishes a `dev.trustlab.receipt` record to its own repo (`src/receipts.ts`). The PDS chooses a TID record key and signs the repo commit. A receipt names the publisher DID, stream, seq, head-record CID, publisher commit CID, and observation time. A failed receipt write is logged; the verified checkpoint remains stored.
+
+`store` is anything with `add(cp)`, such as `CheckpointStore`. Cursor and gap tracking remain tracked as #78.
 
 ## S1: the S0 server as a source
 

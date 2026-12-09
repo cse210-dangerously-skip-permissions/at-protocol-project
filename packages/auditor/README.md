@@ -52,6 +52,10 @@ The proof is checked against `signingKey`, the key the witness stored. ADR-003 r
 
 `proofCar` can be the whole `blocks` CAR of the firehose commit or just the commit, the MST path, and the head record; both verify. [The #46 spike](../../tools/harness/spikes/README.md) has the sizes.
 
+## Witness receipts
+
+`verifyReceipt(record, witnessRepoCar, witnessDid, signingKey)` checks that a `dev.trustlab.receipt` record is present in a repo CAR whose signed commit names `witnessDid` and verifies with `signingKey`. Resolve that key from the witness DID document; do not trust a key supplied by the receipt or repo. The CAR must be a snapshot containing the receipt. The witness publishes receipts into its own repo after it stores a new verified checkpoint.
+
 ## Tampered-commit fixtures
 
 `src/commit-fixtures.test.ts` (#51) runs `parseCommitAuthenticated` from `@atproto/sync`, the verifier the consumer's firehose uses, on one real commit from the local PDS and four tampered copies. It needs no stack: the resolver is a stub that returns the key saved with the capture.

@@ -55,7 +55,7 @@ The design doc's P0 for the AT claim was to measure onboarding from a DID alone.
 
 ### Already tracked
 
-The witness's saved cursor (#78), witness receipts (#77), the hosted smoke test (#74), and key rotation itself (#96).
+The witness's saved cursor (#78), the hosted smoke test (#74), and key rotation itself (#96).
 
 ## Prior art
 

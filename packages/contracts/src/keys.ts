@@ -4,6 +4,9 @@ export const EVENT_NSID = "dev.trustlab.event";
 /** Collection (NSID) of stream-head records. Defined in `lexicons/dev/trustlab/head.json`. */
 export const HEAD_NSID = "dev.trustlab.head";
 
+/** Collection (NSID) of witness receipt records, defined in receipt.json. */
+export const RECEIPT_NSID = "dev.trustlab.receipt";
+
 /** Highest seq an event record key can hold: twelve digits. */
 export const MAX_SEQ = 999_999_999_999;
 

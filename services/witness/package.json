@@ -7,6 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@atproto/api": "^0.31.0",
     "@atproto/identity": "^0.5.23",
     "@atproto/lex-data": "^0.1.10",
     "@atproto/repo": "^0.11.5",

@@ -42,6 +42,23 @@ export interface HeadRecord {
   eventCid: string;
 }
 
+/** A receipt a witness publishes to its own repo after observing a stream head. */
+export interface WitnessReceipt {
+  $type: "dev.trustlab.receipt";
+  /** DID of the publisher whose stream head was observed. */
+  did: string;
+  /** Publisher's stream name. */
+  stream: string;
+  /** Sequence number of the observed head. */
+  seq: number;
+  /** CID of the publisher's head record. */
+  headCid: string;
+  /** CID of the publisher's signed repo commit that contained the head. */
+  commitCid: string;
+  /** ISO 8601 time the witness observed the commit. */
+  observedAt: string;
+}
+
 /** One event record as a consumer keeps it in its view. */
 export interface StoredEvent {
   /** DID of the publisher's repo. */

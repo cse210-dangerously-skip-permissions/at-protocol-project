@@ -7,13 +7,15 @@ import { describe, expect, expectTypeOf, test } from "vitest";
 import { schemaDict } from "./generated/lexicons.js";
 import type * as LexEvent from "./generated/types/dev/trustlab/event.js";
 import type * as LexHead from "./generated/types/dev/trustlab/head.js";
-import { EVENT_NSID, HEAD_NSID } from "./keys.js";
+import type * as LexReceipt from "./generated/types/dev/trustlab/receipt.js";
+import { EVENT_NSID, HEAD_NSID, RECEIPT_NSID } from "./keys.js";
 import {
   EVENT_KINDS,
   type EventKind,
   type EventRecord,
   type HeadRecord,
   type Payload,
+  type WitnessReceipt,
 } from "./types.js";
 
 /** A generated record's named fields, without its `[k: string]: unknown`. */
@@ -40,6 +42,11 @@ describe("hand-written types match the generated ones", () => {
   test("HeadRecord", () => {
     expectTypeOf<HeadRecord>().toEqualTypeOf<Fields<LexHead.Record>>();
     expect(schemaDict.DevTrustlabHead.id).toBe(HEAD_NSID);
+  });
+
+  test("WitnessReceipt", () => {
+    expectTypeOf<WitnessReceipt>().toEqualTypeOf<Fields<LexReceipt.Record>>();
+    expect(schemaDict.DevTrustlabReceipt.id).toBe(RECEIPT_NSID);
   });
 
   test("EVENT_KINDS lists the Lexicon's known kinds", () => {
