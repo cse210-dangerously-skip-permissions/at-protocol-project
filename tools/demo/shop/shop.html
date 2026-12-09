@@ -7,24 +7,70 @@
     <link rel="stylesheet" href="app.css" />
   </head>
   <body>
-    <header>
-      <h1>Riverside Hall</h1>
-      <p>Dec 10 show · demo shop: no payment is taken</p>
+    <div class="bar">
+      <a class="brand" href="/shop"
+        ><svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="9" fill="#5b21b6" />
+          <path
+            d="M5 20c3.5-4 6.5-4 10 0s6.500 4 12-1"
+            fill="none"
+            stroke="#fff"
+            stroke-width="2.6"
+            stroke-linecap="round"
+          />
+          <path
+            d="M5 13c3.5-4 6.5-4 10 0s6.500 4 12-1"
+            fill="none"
+            stroke="#f9a8d4"
+            stroke-width="2.6"
+            stroke-linecap="round"
+          /></svg
+        ><span>Riverside Hall</span><small>Box office</small></a
+      >
+      <nav>
+        <a id="wallet" href="/wallet">My tickets</a>
+        <a href="/door">Door staff</a>
+      </nav>
+    </div>
+    <header class="hero">
+      <div class="wrap">
+        <div class="eyebrow">Dec 10 show</div>
+        <h1>Live at Riverside Hall</h1>
+        <div class="facts">
+          <span>Thu, Dec 10 · 8:00 PM</span>
+          <span>Main room · Row A</span>
+          <span>Demo shop: no payment is taken</span>
+        </div>
+      </div>
     </header>
-    <main>
+    <main class="wide">
       <div id="banner"></div>
-      <h2>Pick a seat</h2>
-      <div class="seats" id="seats"></div>
-      <form id="buy">
-        <label for="holder" class="meta">Your name</label>
-        <input id="holder" autocomplete="off" maxlength="40" required />
-        <button class="primary" id="go" type="submit" disabled>Buy</button>
-      </form>
-      <div class="message" id="message"></div>
-      <p class="meta">
-        Your tickets: <a id="wallet" href="/wallet">wallet</a> · Venue staff:
-        <a href="/door">door scanner</a>
-      </p>
+      <div class="event">
+        <section class="panel">
+          <h2>Choose your seat</h2>
+          <div class="stage">Stage</div>
+          <div class="seats" id="seats"></div>
+          <div class="legend">
+            <span><i class="key free"></i>Available</span>
+            <span><i class="key taken"></i>Sold</span>
+            <span><i class="key mine"></i>Your pick</span>
+          </div>
+        </section>
+        <aside class="panel order">
+          <h2>Your order</h2>
+          <div class="line">
+            <span>Seat</span><strong id="picked">Pick a seat</strong>
+          </div>
+          <div class="line"><span>Price</span><strong>$45.00</strong></div>
+          <form id="buy">
+            <label for="holder">Name on the ticket</label>
+            <input id="holder" autocomplete="off" maxlength="40" required />
+            <button class="primary" id="go" type="submit" disabled>Buy</button>
+          </form>
+          <div class="message" id="message"></div>
+          <p class="fine">Demo shop: no payment is taken.</p>
+        </aside>
+      </div>
     </main>
     <script type="module" src="shop.js"></script>
   </body>

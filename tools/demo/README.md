@@ -111,7 +111,7 @@ The wallet and the door use `checkTicket` (`src/shop.ts`) with only the holder's
 | Can't verify  | The organizer is unreachable                                                              |
 | Forged        | The copy doesn't match its own fingerprint                                                |
 
-The checks run in the demo server's process for convenience; they use nothing the shop controls. The pages are plain HTML and JavaScript in `shop/`, with no build step, and the checkout takes no payment.
+The checks run in the demo server's process for convenience; they use nothing the shop controls. The pages are plain HTML and JavaScript in `shop/`, with no build step. The checkout takes no payment, and the price, the show time, and the seat map are mock. The small picture on each ticket is drawn from its fingerprint (the record's CID) and nothing else, so two tickets for one seat look different.
 
 ## Code
 
