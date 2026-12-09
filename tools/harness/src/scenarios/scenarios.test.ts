@@ -80,10 +80,17 @@ test("the suite has ADR-007's scenarios in its order, with its predictions", () 
   );
   for (const [index, scenario] of suite.entries()) {
     const { expected } = definitionOf(scenario);
+    const configs = ["S0", "S1", "A0", "A1"] as const;
+    for (const config of configs) {
+      expect(expected[config], `${scenario.name} ${config}`).toBeDefined();
+    }
     expect(
-      (["S0", "S1", "A0", "A1"] as const).map(
-        (config) => `${expected[config].verdict} (${expected[config].reason})`,
-      ),
+      configs.map((config) => {
+        const prediction = expected[config];
+        return prediction === undefined
+          ? ""
+          : `${prediction.verdict} (${prediction.reason})`;
+      }),
       scenario.name,
     ).toEqual(predicted[index]?.cells);
   }

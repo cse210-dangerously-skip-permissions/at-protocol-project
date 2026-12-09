@@ -15,9 +15,6 @@ export const checkpointCostMeasurements: readonly Scenario[] =
     const scenario = labScenario({
       name: `checkpoint-cost-${size}`,
       expected: {
-        S0: { verdict: "accept", reason: "extends-witness" },
-        S1: { verdict: "accept", reason: "extends-witness" },
-        A0: { verdict: "accept", reason: "extends-witness" },
         A1: { verdict: "accept", reason: "extends-witness" },
       },
       async steps(lab) {
@@ -28,6 +25,8 @@ export const checkpointCostMeasurements: readonly Scenario[] =
 
     return {
       ...scenario,
+      expected: undefined,
+      expectedCounts: { checkpoints: size, checkpointsValid: size },
       async unavailable(config) {
         if (config !== "A1") {
           return `checkpoint-cost-${size} measures AT witness proofs, so it runs in A1 only`;

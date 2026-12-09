@@ -15,9 +15,10 @@ test("measures the two planned repo sizes in A1 only", async () => {
     "checkpoint-cost-2000",
   ]);
   const [small, large] = checkpointCostMeasurements;
-  expect(small?.expected?.A1).toEqual({
-    verdict: "accept",
-    reason: "extends-witness",
+  expect(small?.expected).toBeUndefined();
+  expect(small?.expectedCounts).toEqual({
+    checkpoints: 100,
+    checkpointsValid: 100,
   });
   await expect(small?.unavailable?.("A0")).resolves.toContain("A1 only");
   await expect(large?.unavailable?.("A1")).resolves.toBeUndefined();
