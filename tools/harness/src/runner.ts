@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { Verdict } from "@trustlab/contracts";
 import { runPublish } from "@trustlab/publisher";
 import { crashRecovery } from "./scenarios/crash-recovery.js";
+import { checkpointCostMeasurements } from "./scenarios/checkpoint-cost.js";
 import { recoveryMeasurements } from "./scenarios/recovery-measurements.js";
 import { suite } from "./scenarios/index.js";
 import { publishDuringRebuild } from "./scenarios/publish-during-rebuild.js";
@@ -86,6 +87,7 @@ const scenarios: Scenario[] = [
     },
   },
   crashRecovery,
+  ...checkpointCostMeasurements,
   ...recoveryMeasurements,
   publishDuringRebuild,
   ...suite,
