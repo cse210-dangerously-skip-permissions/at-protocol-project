@@ -2,7 +2,7 @@
 
 This project tests whether AT Protocol helps a consumer catch a publisher rewriting its own history. A publisher writes a hash-chained event stream to its AT repo, where each event names the CID of the one before it. An independent witness keeps the publisher-signed proof of every stream head it sees. An auditor checks the publisher's current history against the chain and those proofs, and returns `accept`, `conflict`, or `unknown`. The same experiment runs on a signed HTTP server for comparison. Everything runs on a local AT network in Docker.
 
-The original plan is in [design-at-proto](https://github.com/cse210-dangerously-skip-permissions/design-at-proto). [docs/architecture.md](docs/architecture.md) describes what was built and where it differs from that plan. The measured results are in [docs/results.md](docs/results.md), and the known limitations in [docs/limitations.md](docs/limitations.md).
+The original plan is in [design-at-proto](https://github.com/cse210-dangerously-skip-permissions/design-at-proto). [docs/architecture.md](docs/architecture.md) describes what was built and where it differs from that plan. The measured results are in [docs/results.md](docs/results.md), and the known limitations in [docs/limitations.md](docs/limitations.md). What we would build next, and the prior art, are in [docs/future-work.md](docs/future-work.md).
 
 ## Run the stack
 

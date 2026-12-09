@@ -82,6 +82,15 @@ test("resets and seeds before every publish and retains earlier configurations",
   ]);
 });
 
+test("lists the checkpoint cost measurements as selectable scenarios", () => {
+  expect(listScenarios().map((scenario) => scenario.name)).toContain(
+    "checkpoint-cost-100",
+  );
+  expect(listScenarios().map((scenario) => scenario.name)).toContain(
+    "checkpoint-cost-2000",
+  );
+});
+
 test("rejects invalid requests before reset and releases the lock after failure", async () => {
   await expect(
     runScenario("unknown", { runs: 1, config: "A1" }),
@@ -106,6 +115,8 @@ test("lists smoke, the recovery checks, and then the suite", () => {
   expect(listScenarios().map((scenario) => scenario.name)).toEqual([
     "smoke",
     "crash-recovery",
+    "checkpoint-cost-100",
+    "checkpoint-cost-2000",
     "recovery-100",
     "recovery-2000",
     "publish-during-rebuild",
